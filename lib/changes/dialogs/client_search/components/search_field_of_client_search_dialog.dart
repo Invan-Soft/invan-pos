@@ -17,12 +17,27 @@ class SearchFieldOfClientSearchDialog extends StatefulWidget {
   final bool? isHome;
   final bool alsoCheckSupplier;
 
+  /// Maydon yopilganda (dispose) skanerga qo'yiladigan holat. `null` —
+  /// eski qoida: `isHome == true` → `other`, aks holda `home`.
+  ///
+  /// To'lov sahifasidan ochilgan oyna [BLStatus.other] beradi. Avval u ham
+  /// `home` qo'yardi: bosh sahifa skaneri yoqilib qolib, skanerlangan mahsulot
+  /// savatga tushardi (to'lov summasi eskicha → OFD §10.2.1), Backspace esa
+  /// butun chekni bekor qilardi (2026-11-16 Tiin Optom hodisasi).
+  ///
+  /// "Ochilishdan oldingi holatni tiklash" ishlatilMAYDI: bosh sahifada
+  /// chaqiruvchi (`search_buttons.dart`) oyna yopilishi bilan `home` qo'yadi,
+  /// dispose esa yopilish animatsiyasidan KEYIN keladi va uni `other` bilan
+  /// ustidan yozib, skanerni o'chirib qo'yardi (Mac DEV kassasida tekshirilgan).
+  final BLStatus? statusOnClose;
+
   const SearchFieldOfClientSearchDialog({
     super.key,
     this.maxLen,
     this.isText,
     this.isHome,
     this.alsoCheckSupplier = false,
+    this.statusOnClose,
   });
 
   @override
@@ -251,10 +266,12 @@ class _SearchFieldOfClientSearchDialogState
 
   @override
   void dispose() {
+    final BLStatus onClose = widget.statusOnClose ??
+        (widget.isHome == true ? BLStatus.other : BLStatus.home);
     blBloc.add(
       BlStatusChangedEvent(
-        status: widget.isHome == true ? BLStatus.other : BLStatus.home,
-        where: widget.isHome == true ? 'Other' : 'Home',
+        status: onClose,
+        where: 'client search dialog dispose (${onClose.name})',
       ),
     );
     // Dialog overlay'dir — home page hech qachon ekrandan ketmagan.

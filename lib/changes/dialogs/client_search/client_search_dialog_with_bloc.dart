@@ -8,6 +8,7 @@ import 'package:invan2/changes/dialogs/client_search/components/search_field_of_
 import 'package:invan2/changes/models/client_model.dart';
 import 'package:invan2/features/features.dart';
 import 'package:invan2/features/hive_repository/hive_boxes.dart';
+import 'package:invan2/features/home/bloc/barcode_listener_bloc/bl_bloc.dart';
 import 'package:invan2/features/home/features/operation_on_product/delete_item/input_alert_dialog.dart';
 import 'package:invan2/utils/constants/constants.dart';
 import 'package:invan2/utils/helpers/helpers.dart';
@@ -127,9 +128,16 @@ class _ClientSearchDialogWithBlocState
                     children: [
                       Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                               flex: 10,
-                              child: SearchFieldOfClientSearchDialog()),
+                              child: SearchFieldOfClientSearchDialog(
+                                // To'lov sahifasida skaner yopiq qolsin —
+                                // bosh sahifa skaneri savatni o'zgartirmasin.
+                                statusOnClose:
+                                    widget.route == WherePath.paymentScreen
+                                        ? BLStatus.other
+                                        : null,
+                              )),
                           widget.route == WherePath.homeScreen
                               ? Expanded(
                                   flex: 1,

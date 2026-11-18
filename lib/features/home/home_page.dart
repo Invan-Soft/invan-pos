@@ -236,6 +236,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onBarcodeScannedClick: (v) {},
                     onBarcodeScannedPayme: (v) {},
                     onShiftDeletePressed: () async {
+                      // To'lov sahifasi ochiq — bosh sahifa tugmalari savatga
+                      // tegmaydi (qarang: OrderingProvider4.isPaymentPageOpen).
+                      if (_isPaymentPageOpen(context)) return;
                       if (blBlocc.isVisible) {
                         // ignore: unused_local_variable
                         bool result = Provider.of<OrderingProvider4>(
@@ -277,6 +280,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     onBarcodeScannedMagnetic: (v) {},
                     onDelPressed: () async {
                       if (!blBlocc.isVisible) return;
+                      if (_isPaymentPageOpen(context)) return;
                       final employee = HiveBoxes.getCurrentEmployee;
                       if (employee?.access?.deletePrice == true) {
                         Provider.of<OrderingProvider4>(context, listen: false)
@@ -309,6 +313,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     },
                     onF12Pressed: () async {},
                     onF5pressed: () {
+                      if (_isPaymentPageOpen(context)) return;
                       if (Pref.getBool(PrefKeys.withOFD, false) == false) {
                         Provider.of<OrderingProvider4>(context, listen: false)
                             .goToPaymentPage(context);
@@ -356,6 +361,9 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.dispose();
     Log.d('dispose method was worked', name: 'HomePage');
   }
+
+  bool _isPaymentPageOpen(BuildContext context) =>
+      Provider.of<OrderingProvider4>(context, listen: false).isPaymentPageOpen;
 
   Widget _bg(Widget child) {
     return Expanded(

@@ -26,10 +26,12 @@ class PaymentPage extends StatefulWidget {
 class _PaymentPageState extends State<PaymentPage> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late BlBloc blBloc;
+  late final OrderingProvider4 _ordering;
 
   @override
   void initState() {
     super.initState();
+    _ordering = Provider.of<OrderingProvider4>(context, listen: false);
     blBloc = BlocProvider.of(context);
     blBloc.add(
       BlStatusChangedEvent(
@@ -39,6 +41,14 @@ class _PaymentPageState extends State<PaymentPage> {
     );
 
     Log.d('init state ishga tushdi', name: 'PaymentPage');
+  }
+
+  @override
+  void dispose() {
+    // Odatda `goToPaymentPage` ning `finally` si allaqachon tushirgan; sahifa
+    // `pop` siz olib tashlansa (qulf → bosh sahifa) flag shu yerda tushadi.
+    _ordering.setPaymentPageOpen(false);
+    super.dispose();
   }
 
   @override

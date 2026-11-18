@@ -201,6 +201,24 @@ class OrderingProvider4 extends ChangeNotifier {
 
   final List<DeletedItemModel4> _orphanDeletedItems = [];
 
+  /// To'lov sahifasi ochiq turibdimi.
+  ///
+  /// Ochiq paytda savat o'zgarmasligi kerak: sahifadagi summa
+  /// (`_totalPrice`/`_mustPay`) ochilganda BIR MARTA olinadi. Keyin skaner
+  /// orqali qo'shilgan qator fiskal chekka tushadi, to'lovga esa yo'q →
+  /// OFD §10.2.1 rad etadi (2026-11-16 Tiin Optom, Kassa 7: Kotex 49 450
+  /// to'lanmay qolgan). Asosiy sabab — mijoz qidirish oynasi skanerni `home`
+  /// ga qaytarardi (tuzatildi); bu flag ikkinchi to'siq — skaner holatini
+  /// buzadigan har qanday boshqa yo'l ham savatni o'zgartira olmaydi.
+  bool _isPaymentPageOpen = false;
+
+  bool get isPaymentPageOpen => _isPaymentPageOpen;
+
+  /// `PaymentPage.dispose` ham chaqiradi — sahifa `pop` siz olib tashlansa
+  /// (masalan qulf ekranidan bosh sahifaga `pushAndRemoveUntil`) flag qotib
+  /// qolmasin, aks holda bosh sahifada skaner umuman ishlamay qoladi.
+  void setPaymentPageOpen(bool open) => _isPaymentPageOpen = open;
+
   OrderingProvider4() {
     DiscountService.onDiscountsCleared = clearAllDiscountEffects;
   }
@@ -1707,7 +1725,14 @@ class OrderingProvider4 extends ChangeNotifier {
       PreCmtBBloc prectBloc = BlocProvider.of(context, listen: false);
       prectBloc.add(PreCmtBInitialEvent());
       Log.d('=========', name: 'OrderingProvider.goToPaymentPage');
-      mxikError = await AppNavigation.push(PaymentPage(context));
+      _isPaymentPageOpen = true;
+      try {
+        mxikError = await AppNavigation.push(PaymentPage(context));
+      } finally {
+        // `pop` boshlanishi bilan — qaytish animatsiyasi paytida skanerlangan
+        // keyingi mahsulot yo'qolmasin (dispose ~300 ms keyin keladi).
+        _isPaymentPageOpen = false;
+      }
     }
     return mxikError;
   }
@@ -2898,6 +2923,12 @@ class OrderingProvider4 extends ChangeNotifier {
   }
 
   onBarcodeScanned(String barcode, GlobalKey<ScaffoldState> scaffoldKey) async {
+    if (_isPaymentPageOpen) {
+      // Qarang: `_isPaymentPageOpen`. Kassir to'lov sahifasidan qaytib
+      // skanerlashi kerak — summa shunda qayta olinadi.
+      LogHelper.activity('SCAN_IGNORED_PAYMENT_PAGE', {'barcode': barcode});
+      return;
+    }
     barcode = BarcodeClassifier.sanitize(barcode);
 
     final kind = BarcodeClassifier.classify(
