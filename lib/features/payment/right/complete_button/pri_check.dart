@@ -7,6 +7,7 @@ import 'package:invan2/app_navigation.dart';
 import 'package:invan2/changes/dialogs/sdacha_dialog.dart';
 import 'package:invan2/changes/models/ofd/incom_response_model.dart';
 import 'package:invan2/features/features.dart';
+import 'package:invan2/features/payment/right/complete_button/cart_drift_guard.dart';
 import 'package:invan2/features/payment/right/complete_button/components/button_widget.dart';
 import 'package:invan2/utils/helpers/helpers.dart';
 import 'package:invan2/widgets/my_snackbar.dart';
@@ -31,6 +32,12 @@ class SimpleCheck extends StatelessWidget {
           if (state is PreCtPrepereState) {
             OrderingProvider4 ordProvider4 =
                 Provider.of<OrderingProvider4>(context, listen: false);
+            // "Yakunlash" dagi to'siq bilan bir xil (OFD'siz chek ham to'lov
+            // savatdan kam bo'lib serverga ketmasin).
+            if (stopIfCartChangedSincePaymentOpened(context, ordProvider4)) {
+              ctBloc.add(PreCmtBInitialEvent());
+              return;
+            }
             ordProvider4.setPaymentInProgress(true);
             double sdacha = ordProvider4.getSdacha;
             bool sdachaToCashback = ordProvider4.isChangeToCashback;

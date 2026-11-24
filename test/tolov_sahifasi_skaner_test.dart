@@ -24,7 +24,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:invan2/app_navigation.dart';
 import 'package:invan2/changes/bloc/client_search/client_search_bloc.dart';
 import 'package:invan2/changes/dialogs/client_search/components/search_field_of_client_search_dialog.dart';
+import 'package:invan2/changes/domain/receipt/payment_cart_drift.dart';
+import 'package:invan2/changes/models/organization_model.dart' show Payment;
 import 'package:invan2/changes/models/product/item_model.dart';
+import 'package:invan2/features/hive_repository/tiin/singletons/api/receipt_4/model/receipt_model_4.dart';
+import 'package:invan2/utils/helpers/money_formatter.dart';
 import 'package:invan2/changes/providers/ordering_provider_4.dart';
 import 'package:invan2/changes/singletons/discounts/discount_singleton.dart';
 import 'package:invan2/features/get_products/singletons/items_singleton.dart';
@@ -222,6 +226,160 @@ void main() {
       await scan(tester, p, key);
       expect(p.getCurrentClient.orderedProducts.single.value, 2,
           reason: 'sahifa yopilgach skan yana ishlaydi');
+    });
+  });
+
+  // 2026-11-24 00:48 Tiin Optom, Kassa 7 (1.1.2+130): fiskalda Чипсы 2 dona
+  // (11 980) + Qurt 0.54 kg (37 795) = 49 775, to'lov naqd 43 000 + Other 785
+  // = 43 785 = Чипсы 1 dona bilan jami. Farq 5 990 = bitta Чипсы → OFD §10.2.1.
+  // Savat to'lov summasi olingandan KEYIN o'zgargan. Oxirgi to'siq:
+  // "Yakunlash" savatni sahifa jami bilan solishtiradi.
+  group("Yakunlash oldidan: savat o'zgargan bo'lsa summa yangilanadi", () {
+    Future<GlobalKey<ScaffoldState>> pumpApp(WidgetTester tester) async {
+      final key = GlobalKey<ScaffoldState>();
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: AppNavigation.navigatorKey,
+        locale: const Locale('uz'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+            key: key,
+            body: Builder(builder: (c) {
+              SizeConfig().init(c);
+              return const SizedBox();
+            })),
+      ));
+      return key;
+    }
+
+    Future<void> scan(WidgetTester tester, OrderingProvider4 p,
+        GlobalKey<ScaffoldState> key) async {
+      p.onBarcodeScanned(kBarcode, key);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    /// `goToPaymentPage` dagi kabi sahifani ochadi va [cash] naqd kiritadi.
+    void openPaymentPageAndPay(OrderingProvider4 p, double cash) {
+      p.initPaymentPageValues(
+        sixClientModel4: p.getCurrentClient,
+        totalPrice:
+            ItemsSingleton.getTotalPrice(p.getCurrentClient.orderedProducts),
+        discountAmount: 0,
+      );
+      p.paymentsMap = {
+        'cash': Payment(id: 'cash', name: 'CASH', value: cash),
+      };
+    }
+
+    setUp(() async {
+      await Pref.setBool(PrefKeys.isSendToTelegram, false);
+    });
+
+    testWidgets(
+        "sahifa ochilgandan keyin qo'shilgan dona: fiskalga yuborilmaydi, "
+        "Qoldi = shu dona", (tester) async {
+      final item = gel();
+      ItemsSingleton.products = [item];
+      ItemsSingleton.barcodeProducts = [item];
+      final key = await pumpApp(tester);
+      final p = freshProvider();
+
+      await scan(tester, p, key); // 1 dona → 77 050
+      openPaymentPageAndPay(p, 77050);
+      expect(p.getTotalPaymentPrice, 77050);
+
+      // Eski xato yo'li (skaner bosh sahifaga qaytgan): yana 1 dona tushadi.
+      await scan(tester, p, key);
+      expect(p.getCurrentClient.orderedProducts.single.value, 2);
+
+      final drift = p.resyncPaymentTotalIfCartChanged();
+      expect(drift, 77050, reason: "farq = qo'shilgan dona narxi");
+      expect(p.getTotalPaymentPrice, 154100, reason: 'jami savatga tenglandi');
+      expect(p.getMustPay, 77050, reason: "kassir Qoldi'ni ko'radi");
+      expect(p.getIsButtonEnabled, isFalse,
+          reason: "to'lanmagan qism bor — yakunlab bo'lmaydi");
+
+      // Ikkinchi bosish: endi mos, to'siq ishlamaydi.
+      expect(p.resyncPaymentTotalIfCartChanged(), 0);
+    });
+
+    testWidgets("savat o'zgarmagan: to'siq ishlamaydi, hech narsa o'zgarmaydi",
+        (tester) async {
+      final item = gel();
+      ItemsSingleton.products = [item];
+      ItemsSingleton.barcodeProducts = [item];
+      final key = await pumpApp(tester);
+      final p = freshProvider();
+
+      await scan(tester, p, key);
+      await scan(tester, p, key); // 2 dona → 154 100
+      openPaymentPageAndPay(p, 154100);
+      final double mustPayBefore = p.getMustPay;
+
+      expect(p.resyncPaymentTotalIfCartChanged(), 0);
+      expect(p.getTotalPaymentPrice, 154100);
+      expect(p.getMustPay, mustPayBefore, reason: 'hisobga tegilmaydi');
+    });
+  });
+
+  group('PaymentCartDrift', () {
+    ReceiptModelSoldItem4 row(double price, double value,
+        {bool deleted = false}) {
+      final r = ReceiptModelSoldItem4(
+        inBox: 0,
+        barcode: kBarcode,
+        sku: 1,
+        vatPercent: 12,
+        vat: 0,
+        mxik: '03402001043000000',
+        tin: '',
+        onlyPrice: price,
+        realPrice: price,
+        price: price,
+        cost: 0,
+        vatName: 'НДС 12%',
+        createdTime: 0,
+        value: value,
+        productId: 'p$price',
+        productName: 'x',
+        sellerId: kCashierId,
+        soldBy: kCashierId,
+        singleDiscount: 0,
+        ownerType: 1,
+      );
+      r.isDeleted = deleted;
+      return r;
+    }
+
+    test("hodisa raqamlari: 5 990 × 2 + 69 990.74 × 0.54 vs 43 785", () {
+      final cart = [row(5990, 2), row(69990.74, 0.54)];
+      expect(ItemsSingleton.getTotalPrice(cart), 49775);
+      expect(PaymentCartDrift.of(pageTotal: 43785, cart: cart), 5990);
+    });
+
+    test("o'chirilgan (red-delete) qator hisobga olinmaydi", () {
+      final cart = [row(5990, 1), row(5990, 1, deleted: true)];
+      expect(PaymentCartDrift.of(pageTotal: 5990, cart: cart), 0);
+    });
+
+    test('xabar: farq belgisi va formatlangan summa', () {
+      final uz = PaymentCartDrift.message(
+        drift: 5990,
+        newTotal: 49775,
+        isUz: true,
+        format: MoneyFormatter.formatter.format,
+      );
+      expect(uz, contains('+5,990'));
+      expect(uz, contains('49,775'));
+      final ru = PaymentCartDrift.message(
+        drift: -29990,
+        newTotal: 237439,
+        isUz: false,
+        format: MoneyFormatter.formatter.format,
+      );
+      expect(ru, contains('−29,990'));
     });
   });
 }

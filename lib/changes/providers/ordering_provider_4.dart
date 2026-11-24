@@ -33,6 +33,8 @@ import 'package:invan2/changes/providers/ordering/cart_edit_controller.dart';
 import 'package:invan2/changes/dialogs/terminal_error_dialog.dart';
 import 'package:invan2/changes/domain/receipt/receipt_builder.dart';
 import 'package:invan2/changes/domain/receipt/receipt_payments.dart';
+import 'package:invan2/changes/domain/receipt/payment_cart_drift.dart';
+import 'package:invan2/changes/repository/log_repository.dart';
 import 'package:invan2/changes/domain/marking/mark_cleaner.dart';
 import 'package:invan2/changes/domain/cart/box_row_builder.dart';
 import 'package:invan2/changes/domain/cart/client_discount.dart';
@@ -1746,6 +1748,46 @@ class OrderingProvider4 extends ChangeNotifier {
       _discountAmount = getCurrentClient.discountAmount ?? 0;
       notifyListeners();
     }
+  }
+
+  /// "Yakunlash" oldidan: to'lov sahifasi ochilgandan keyin savat jami
+  /// o'zgarganmi. O'zgargan bo'lsa jami savatga tenglanadi ("Qoldi" / qaytim
+  /// kiritilgan to'lovlar bilan qayta hisoblanadi), Telegram'ga log ketadi va
+  /// farq (so'mda) qaytadi — chaqiruvchi chekni fiskalga YUBORMAYDI. Mos
+  /// bo'lsa 0, hech narsa o'zgarmaydi.
+  ///
+  /// Aks holda eski summa olinib, fiskalga yangi qatorlar ketardi → OFD
+  /// §10.2.1 rad etardi (2026-11-24 Tiin Optom, Kassa 7: Чипсы 2-dona savatda,
+  /// to'lov 1-donaga, farq 5 990). Qarang: `PaymentCartDrift`.
+  double resyncPaymentTotalIfCartChanged() {
+    final List<ReceiptModelSoldItem4> cart = getCurrentClient.orderedProducts;
+    final num oldTotal = _totalPrice;
+    final double drift = PaymentCartDrift.of(pageTotal: oldTotal, cart: cart);
+    if (drift == 0) return 0;
+
+    _totalPrice = oldTotal + drift;
+    _discountAmount = getCurrentClient.discountAmount ?? 0;
+    // mustPay / sdacha / tugma holati kiritilgan to'lovlar bilan qayta
+    // (notifyListeners shu ichida).
+    _tally.checkButtonIsEnable();
+
+    final String rows = cart
+        .where((e) => !(e.isDeleted ?? false))
+        .map((e) => '${e.productName} x${e.value} = ${e.price * e.value}')
+        .join('; ');
+    LogHelper.activity('PAYMENT_CART_DRIFT', {
+      'old': oldTotal,
+      'new': _totalPrice,
+      'drift': drift,
+    });
+    LogRepository.addLog(
+      "TO'LOV SAHIFASI: savat o'zgargan — fiskalga yuborilmadi, summa "
+      "yangilandi. eski=$oldTotal yangi=$_totalPrice farq=$drift "
+      "mustPay=$_mustPay | $rows",
+      file: 'OrderingProvider4 / resyncPaymentTotalIfCartChanged',
+      where: 'PAYMENT PAGE / COMPLETE / CART DRIFT',
+    );
+    return drift;
   }
 
   bool _isInnClient = false;
