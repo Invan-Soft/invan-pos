@@ -1254,8 +1254,13 @@ class OrderingProvider4 extends ChangeNotifier {
     final freshProduct =
         ItemsSingleton.getProductById(product.id ?? '') ?? product;
 
+    // Blok KM ham dona KM kabi kripto qismsiz saqlanadi: chekka, serverga
+    // (`box_marking_names`) va Didox'ga toza kod ketadi. Bir blok GS bilan va
+    // GS'siz skanerlansa ham bir xil kodga tushadi — takror ushlanadi.
+    final boxMark = MarkCleaner.forBox(rawMark);
+
     final alreadyAdded = _currentClient.orderedProducts.any(
-      (e) => !(e.isDeleted ?? false) && e.saleType == 2 && e.mark == rawMark,
+      (e) => !(e.isDeleted ?? false) && e.saleType == 2 && e.mark == boxMark,
     );
     if (alreadyAdded) {
       final loc =
@@ -1289,7 +1294,7 @@ class OrderingProvider4 extends ChangeNotifier {
       boxPrice: boxPrice,
       boxValue: boxValue,
       boxQuantity: newBoxQuantity,
-      rawMark: rawMark,
+      rawMark: boxMark,
       sellerId: Pref.getString(PrefKeys.cashierId, ''),
     );
 

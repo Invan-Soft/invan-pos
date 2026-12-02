@@ -80,6 +80,43 @@ class MarkCleaner {
   static String fromDialog(String raw) => scanTime(
       BarcodeClassifier.sanitize(KeyboardLayout.fixScan(raw.trim())));
 
+  /// Blok (guruh qadoq) KM — skan vaqtida (`OrderingProvider4._addBoxProduct`).
+  ///
+  /// Dona KM [scanTime] dan o'tadi, blok KM esa ilgari umuman tozalanmasdi.
+  /// Skaner GS ni yubormasa yoki uni `029` matni qilib yuborsa, kripto qism
+  /// (`93` + 4 belgi) KM ga yopishib qolardi va chekka, serverga
+  /// (`box_marking_names`) hamda Didox'ga 37 belgi bo'lib ketardi. Soliq bunday
+  /// kodni tanimaydi (Tiin Optom, chek AH12785, 2026-12-01).
+  ///
+  /// Tartib:
+  ///   1. Aniq marker bor (`(93)` yoki `<GS>93`) — [scanTime], u aniq kesadi.
+  ///   2. Markersiz kod: OXIRIDAGI `93` + 4 belgi kesiladi, oldida `029`
+  ///      (GS o'rniga kelgan matn) bo'lsa u ham. Kripto doim kod oxirida
+  ///      bo'lgani uchun serial ichidagi tasodifiy "93" ga tegilmaydi.
+  ///   3. Aks holda — [scanTime] (dona KM bilan bir xil natija).
+  static String forBox(String rawMark) {
+    if (rawMark.trim().isEmpty) return rawMark;
+
+    final code = Gs1.stripScannerPrefix(rawMark.trim());
+    final hasMarker = RegExp(r'\(93\)').hasMatch(code) ||
+        RegExp(r'[\x1D\x1C\x1E\x1F]93').hasMatch(code);
+    if (hasMarker) return scanTime(code);
+
+    final bare = code
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F-\x9F]'), '')
+        .replaceAll('￼', '')
+        .replaceAll('�', '');
+    final tail = _boxCryptoTail.firstMatch(bare);
+    if (tail != null) return tail.group(1)!;
+
+    return scanTime(code);
+  }
+
+  /// `01` + GTIN14 + `21` + serial, keyin ixtiyoriy `029` va oxirida `93` +
+  /// 4 belgi kripto. Serial guruhi "dangasa" — kripto aynan oxirgi 6 belgi.
+  static final _boxCryptoTail =
+      RegExp(r'^(01\d{14}21.+?)(?:029)?93[^\x00-\x1F]{4}$');
+
   /// Fiskal chekka (OFD) yuborishdan oldingi tozalash.
   static String forFiscal(String rawMark) {
     if (rawMark.trim().isEmpty) return rawMark;

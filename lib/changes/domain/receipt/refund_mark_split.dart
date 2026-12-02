@@ -128,12 +128,14 @@ class RefundMarkScan {
   RefundMarkScan._();
 
   /// Skanerlangan kodning chekdagi KM bo'lishi mumkin bo'lgan shakllari —
-  /// sotuvdagi bilan bir xil tozalash. Sotuvda ikki yo'l bor:
+  /// sotuvdagi bilan bir xil tozalash. Sotuvda uch yo'l bor:
   /// * dona KM — `MarkCleaner.scanTime` (kripto qism kesiladi);
-  /// * blok KM — faqat `BarcodeClassifier.sanitize` (`_addBoxProduct`), kripto
-  ///   qism QOLADI: `0114780101733764217DtZ53Oi"RYhH02993zdxZ` (skaner GS ni
+  /// * blok KM (2026-12-01 dan) — `MarkCleaner.forBox`: oxiridagi kripto
+  ///   (`93` + 4) va undan oldingi `029` kesiladi;
+  /// * ESKI cheklardagi blok KM — faqat `BarcodeClassifier.sanitize`, kripto
+  ///   qism QOLGAN: `0114780101733764217DtZ53Oi"RYhH02993zdxZ` (skaner GS ni
   ///   `029` qilib yuboradi). `scanTime` uni birinchi "93" da kesib qo'yardi.
-  /// Ikkalasi ham chekda `forFiscal` dan o'tadi.
+  /// Hammasi chekda `forFiscal` dan o'tadi.
   ///
   /// Kassada rus tartibi yoqiq bo'lishi mumkin — kod o'zi, sotuvdagidek harf
   /// tugmalari o'girilgani (asosiy ekran skaneri) va to'liq o'girilgani sinanadi.
@@ -146,6 +148,7 @@ class RefundMarkScan {
         KeyboardLayout.ruToEnFull(text),
       }) ...[
         MarkCleaner.forFiscal(MarkCleaner.scanTime(t)),
+        MarkCleaner.forFiscal(MarkCleaner.forBox(t)),
         MarkCleaner.forFiscal(BarcodeClassifier.sanitize(t)),
       ],
     }.where((m) => m.isNotEmpty).toList();
