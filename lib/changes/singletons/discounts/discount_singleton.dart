@@ -63,6 +63,12 @@ class ReturnedProduct {
   String? discountName;
   String? discountGroupType;
 
+  /// Aksiya sozlamasi: nechta tekin (to'plam uchun) — [returnedProductQuantity]
+  /// esa savat bo'yicha HISOBLANGAN tekin miqdor. Aralash hisob uchun
+  /// ("X olsa X tekin" + "A olsa X tekin", `_applyCombined`).
+  num? getPerSet;
+  bool isRepeatable;
+
   ReturnedProduct({
     this.availableProducts,
     this.returnedProductId,
@@ -71,6 +77,8 @@ class ReturnedProduct {
     this.discountId,
     this.discountName,
     this.discountGroupType,
+    this.getPerSet,
+    this.isRepeatable = false,
   });
 }
 
@@ -102,6 +110,10 @@ class ReturnedGiftX {
   String? discountGroupType;
   bool isRepeatable;          // ← YANGI MAYDON
 
+  /// Aksiya sozlamasi: nechta tekin (to'plam uchun). [getProductAmount] esa
+  /// savat bo'yicha HISOBLANGAN tekin miqdor (dialog uchun — sozlama).
+  num? getPerSet;
+
   ReturnedGiftX({
     required this.buyAmount,
     required this.getProduct,
@@ -110,5 +122,6 @@ class ReturnedGiftX {
     this.discountName,
     this.discountGroupType,
     this.isRepeatable = false,   // default false
+    this.getPerSet,
   });
 }

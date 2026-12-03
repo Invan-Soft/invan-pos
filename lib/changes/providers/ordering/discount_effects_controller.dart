@@ -123,15 +123,70 @@ class DiscountEffectsController {
 
     final orderedProducts = cart;
 
-    // 1-bosqich: har chegirmaning sharti tekshiriladi, natija TEKIN MAHSULOT
-    // bo'yicha guruhlanadi.
-    //
-    // Bitta tekin mahsulotni bir nechta ALOHIDA chegirma berishi mumkin
-    // ("A olsa X tekin", "B olsa X tekin", "C olsa X tekin"). Ilgari har
-    // chegirma X qatorini noldan qayta hisoblardi va oxirgisi oldingisini
-    // bosib ketardi: A+B+C+3X da faqat 1 ta X tekin bo'lardi, X qatoridagi
-    // chegirma yozuvlari esa har biri to'liq summani da'vo qilardi (serverga
-    // haqiqatdagidan ko'p chegirma ketardi). Endi ulushlar YIG'ILADI.
+    final plan = _collectBxgyShares(orderedProducts);
+
+    // Sharti bajarilmagan tekin mahsulot asl narxiga qaytadi — lekin shu
+    // mahsulotni BOSHQA chegirma berayotgan bo'lsa, qaytarilmaydi (ilgari
+    // shart bajarilmagan chegirma oldingi chegirmaning natijasini o'chirardi).
+    for (final id in plan.notMet) {
+      if (plan.grouped.containsKey(id)) continue;
+      for (final item in orderedProducts) {
+        if (item.productId == id) {
+          resetItemDiscount(item);
+        }
+      }
+    }
+
+    // 2-bosqich: har tekin mahsulotga uning barcha ulushlari birga qo'llanadi.
+    for (final entry in plan.grouped.entries) {
+      final productId = entry.key;
+      final others = entry.value.where((s) => !s.isSameProduct).toList();
+      final selfs = entry.value.where((s) => s.isSameProduct).toList();
+
+      if (others.isEmpty) {
+        // Faqat "X olsa X tekin" (Buy X Get Y da o'zi bilan o'zi) — eski xulq
+        // aynan saqlanadi: ketma-ket, sharti bajarilmasa qatorlar reset.
+        for (final share in selfs) {
+          if (share.thresholdMet) {
+            _applyFreeShares(orderedProducts, productId, [share]);
+          } else {
+            for (final item in orderedProducts) {
+              if (item.productId == productId) resetItemDiscount(item);
+            }
+          }
+        }
+        continue;
+      }
+
+      final gifts =
+          returnedBuyXGetX.where((g) => g.getProduct?.id == productId).toList();
+      if (selfs.isEmpty && gifts.isEmpty) {
+        _applyFreeShares(orderedProducts, productId, others);
+      } else {
+        _applyCombined(orderedProducts, productId, others, selfs, gifts);
+      }
+    }
+
+    // (ro'yxat havolasi o'zgarmaydi — qayta tayinlash no-op edi)
+    _notify();
+  }
+
+  /// Buy X Get Y natijalarini ([returnedProducts]) savatga nisbatan tekshirib,
+  /// TEKIN MAHSULOT bo'yicha guruhlaydi.
+  ///
+  /// Bitta tekin mahsulotni bir nechta ALOHIDA chegirma berishi mumkin
+  /// ("A olsa X tekin", "B olsa X tekin", "C olsa X tekin"). Ilgari har
+  /// chegirma X qatorini noldan qayta hisoblardi va oxirgisi oldingisini bosib
+  /// ketardi: A+B+C+3X da faqat 1 ta X tekin bo'lardi, X qatoridagi yozuvlar
+  /// esa har biri to'liq summani da'vo qilardi. Endi ulushlar YIG'ILADI.
+  ///
+  /// - "Boshqa mahsulot → X" ulushi faqat sharti bajarilsa guruhga kiradi;
+  ///   bajarilmasa X [_BxgyPlan.notMet] ga.
+  /// - "X olsa X tekin" ulushi har doim guruhga kiradi ([_FreeShare.thresholdMet]
+  ///   bilan) — aralash hisobda u qolgan X lar bo'yicha qayta hisoblanadi.
+  ///
+  /// Savatni O'ZGARTIRMAYDI — [useBuyXGetXProducts] ham shu natijaga tayanadi.
+  _BxgyPlan _collectBxgyShares(List<ReceiptModelSoldItem4> orderedProducts) {
     final grouped = <String, List<_FreeShare>>{};
     final notMet = <String>{};
 
@@ -180,49 +235,94 @@ class DiscountEffectsController {
             buyIds.every((id) => _cartQtyOf(orderedProducts, id) >= mustQty);
       }
 
-      if (!thresholdMet) {
+      if (!thresholdMet && !isSameProduct) {
         notMet.add(returnedProductId);
         continue;
       }
 
-      grouped.putIfAbsent(returnedProductId, () => []).add(_FreeShare(
-            product: returnedProduct,
-            qty: returnedProductQty,
-            isSameProduct: isSameProduct,
-          ));
+      grouped.putIfAbsent(returnedProductId, () => []).add(
+            _FreeShare.bxgy(
+              returnedProduct,
+              qty: returnedProductQty,
+              isSameProduct: isSameProduct,
+              thresholdMet: thresholdMet,
+            ),
+          );
     }
 
-    // Sharti bajarilmagan tekin mahsulot asl narxiga qaytadi — lekin shu
-    // mahsulotni BOSHQA chegirma berayotgan bo'lsa, qaytarilmaydi (ilgari
-    // shart bajarilmagan chegirma oldingi chegirmaning natijasini o'chirardi).
-    for (final id in notMet) {
-      if (grouped.containsKey(id)) continue;
-      for (final item in orderedProducts) {
-        if (item.productId == id) {
-          resetItemDiscount(item);
+    return _BxgyPlan(grouped, notMet);
+  }
+
+  /// Bitta X ni ham BOSHQA mahsulotlar ("A olsa X tekin"), ham X ning O'ZI
+  /// ("X olsa X tekin" — Buy X Get Y da o'zi bilan o'zi yoki Buy X Get X
+  /// turi) beradigan holat.
+  ///
+  /// Qoida (2026-12-03, foydalanuvchi bilan kelishilgan):
+  /// 1. Avval boshqa mahsulotlar ulushlari — savatdagi X soni bilan cheklanadi.
+  /// 2. "X olsa X tekin" faqat PULGA olingan qolgan X lar bo'yicha: tekin
+  ///    berilgan X "sotib olingan" hisoblanmaydi (aks holda bitta X ikki
+  ///    marta tekin bo'lardi).
+  ///    isRepeatable=true: floor(qolgan / (buy + get)) * get;
+  ///    false: qolgan >= buy + get bo'lsa get.
+  ///
+  /// Misol: A, B, C → X (1+1), X o'zi "1 olsa 1 tekin" (takrorlanadi), savatda
+  /// 7 X: A/B/C → 3 tekin, qolgan 4 X → 2 tekin; jami 5 tekin, 2 to'lanadi.
+  ///
+  /// Buy X Get X turi bunday X ga [useBuyXGetXProducts] da qayta tegmaydi.
+  void _applyCombined(
+    List<ReceiptModelSoldItem4> orderedProducts,
+    String productId,
+    List<_FreeShare> others,
+    List<_FreeShare> selfs,
+    List<ReturnedGiftX> gifts,
+  ) {
+    num cartQty = orderedProducts
+        .where((item) =>
+            item.productId == productId &&
+            !item.isPriceOnlyChanged &&
+            !item.isPriceChanged &&
+            !(item.isDeleted ?? false))
+        .fold<num>(
+            0,
+            (sum, item) =>
+                sum +
+                (item.saleType == 2 ? item.value * item.boxValue : item.value));
+
+    final shares = <_FreeShare>[];
+
+    // 1. Boshqa mahsulotlar ulushlari (savatdagi X bilan cheklangan).
+    for (final s in others) {
+      final take = min(s.qty, cartQty);
+      shares.add(s.withQty(take));
+      cartQty -= take;
+    }
+
+    // 2. "X olsa X tekin" qoidalari — faqat pulga olingan qolgan X larga.
+    final rules = <_FreeShare>[
+      ...selfs,
+      for (final g in gifts) _FreeShare.buyXGetX(g),
+    ];
+    for (final r in rules) {
+      final buy = r.buy;
+      final get = r.getPerSet;
+      final setSize = buy + get;
+      num free = 0;
+      num consumed = 0;
+      if (get > 0 && setSize > 0) {
+        if (r.isRepeatable) {
+          final sets = (cartQty / setSize).floor();
+          free = sets * get;
+          consumed = sets * setSize;
+        } else if (cartQty >= setSize) {
+          free = get;
+          consumed = setSize;
         }
       }
+      shares.add(r.withQty(free));
+      cartQty -= consumed;
     }
 
-    // 2-bosqich: har tekin mahsulotga uning barcha ulushlari birga qo'llanadi.
-    for (final entry in grouped.entries) {
-      final shares = entry.value;
-      if (shares.length > 1 && shares.any((s) => s.isSameProduct)) {
-        // "X olsa X tekin" (o'zi bilan o'zi) boshqa chegirmalar bilan bir
-        // tekin mahsulotda kelsa, ulushlarni yig'ib bo'lmaydi: to'lanadigan
-        // X lar ham shartga kiradi, yig'indi ortiqcha tekin berib yuboradi.
-        // Admin panel buni deyarli yaratmaydi — eski xulq saqlanadi
-        // (chegirmalar ketma-ket, alohida qo'llanadi).
-        for (final share in shares) {
-          _applyFreeShares(orderedProducts, entry.key, [share]);
-        }
-      } else {
-        _applyFreeShares(orderedProducts, entry.key, shares);
-      }
-    }
-
-    // (ro'yxat havolasi o'zgarmaydi — qayta tayinlash no-op edi)
-    _notify();
+    _applyFreeShares(orderedProducts, productId, shares);
   }
 
   /// Bitta tekin mahsulot ([returnedProductId]) qatorlariga uni beradigan
@@ -260,7 +360,7 @@ class DiscountEffectsController {
       return bQty.compareTo(aQty);
     });
 
-    final shareIds = shares.map((s) => s.product.discountId ?? '').toSet();
+    final shareIds = shares.map((s) => s.discountId).toSet();
     final remaining = [for (final s in shares) s.qty];
     num freeLeft = remaining.fold<num>(0, (sum, q) => sum + q);
     var cursor = 0;
@@ -305,19 +405,27 @@ class DiscountEffectsController {
         ..singleDiscount = (item.realPrice * effectiveFree) / itemQty;
 
       item.discount.clear();
-      item.productDiscount.removeWhere((e) => shareIds.contains(e.idd));
+      // Qator narxi shu yerda NOLDAN hisoblanadi — undagi har qanday eski
+      // Buy X Get Y / Buy X Get X yozuvi endi eskirgan (amaldagilari [shares]
+      // ichida). Ilgari faqat shu chegirmaning yozuvi olinardi va qolgan
+      // eskirgan Buy X Get X yozuvi keyin `useBuyXGetXProducts._clearStale`
+      // da butun qatorni (bu tekinni ham) o'chirib yuborardi.
+      item.productDiscount.removeWhere((e) =>
+          shareIds.contains(e.idd) ||
+          e.typeName == 'Buy X Get Y' ||
+          e.typeName == 'Buy X Get X');
 
       // Qatordagi tekin miqdorni chegirmalar o'rtasida taqsimlash.
       num toAssign = effectiveFree;
       while (toAssign > 0 && cursor < shares.length) {
         final take = min(remaining[cursor], toAssign);
         if (take > 0) {
-          final share = shares[cursor].product;
+          final share = shares[cursor];
           item.productDiscount.add(ProductDiscountModel(
-            idd: share.discountId ?? '',
-            typeId: share.discountGroupType ?? '',
-            typeName: 'Buy X Get Y',
-            name: share.discountName ?? '',
+            idd: share.discountId,
+            typeId: share.discountGroupType,
+            typeName: share.typeName,
+            name: share.discountName,
             value: item.discountPercent ?? 100,
             // = singleDiscount * value, faqat shu chegirmaning ulushi uchun
             total: item.realPrice * take / itemQty * item.value,
@@ -441,9 +549,20 @@ class DiscountEffectsController {
 
     final orderedProducts = cart;
 
+    // X ni boshqa mahsulot ham bersa ("A olsa X tekin") — X `useFreeProducts`
+    // da aralash hisoblangan (`_applyCombined`): bu Buy X Get X ulushi ham
+    // o'sha yerda. Bu yerda qayta qo'llansa A/B/C bergan tekinlar o'chardi.
+    final combined = _collectBxgyShares(orderedProducts)
+        .grouped
+        .entries
+        .where((e) => e.value.any((s) => !s.isSameProduct))
+        .map((e) => e.key)
+        .toSet();
+
     for (ReturnedGiftX gift in returnedBuyXGetX) {
       final productId = gift.getProduct?.id;
       if (productId == null) continue;
+      if (combined.contains(productId)) continue;
 
       // Shu productId ga tegishli barcha normal qatorlar
       final items = orderedProducts
@@ -649,17 +768,95 @@ class DiscountEffectsController {
 
 /// Bitta chegirmaning bitta tekin mahsulotdagi ulushi (useFreeProducts uchun).
 class _FreeShare {
-  _FreeShare({
-    required this.product,
+  _FreeShare._({
+    required this.discountId,
+    required this.discountGroupType,
+    required this.discountName,
+    required this.typeName,
     required this.qty,
     required this.isSameProduct,
+    required this.thresholdMet,
+    required this.buy,
+    required this.getPerSet,
+    required this.isRepeatable,
   });
 
-  final ReturnedProduct product;
+  factory _FreeShare.bxgy(
+    ReturnedProduct p, {
+    required num qty,
+    required bool isSameProduct,
+    required bool thresholdMet,
+  }) =>
+      _FreeShare._(
+        discountId: p.discountId ?? '',
+        discountGroupType: p.discountGroupType ?? '',
+        discountName: p.discountName ?? '',
+        typeName: 'Buy X Get Y',
+        qty: qty,
+        isSameProduct: isSameProduct,
+        thresholdMet: thresholdMet,
+        buy: p.mustProductQuantity ?? 0,
+        getPerSet: p.getPerSet ?? 0,
+        isRepeatable: p.isRepeatable,
+      );
+
+  /// Buy X Get X turi — doim "X olsa X tekin" (aralash hisob uchun).
+  factory _FreeShare.buyXGetX(ReturnedGiftX g) => _FreeShare._(
+        discountId: g.discountId ?? '',
+        discountGroupType: g.discountGroupType ?? '',
+        discountName: g.discountName ?? '',
+        typeName: 'Buy X Get X',
+        qty: g.getProductAmount,
+        isSameProduct: true,
+        thresholdMet: true,
+        buy: g.buyAmount,
+        getPerSet: g.getPerSet ?? 0,
+        isRepeatable: g.isRepeatable,
+      );
+
+  _FreeShare withQty(num q) => _FreeShare._(
+        discountId: discountId,
+        discountGroupType: discountGroupType,
+        discountName: discountName,
+        typeName: typeName,
+        qty: q,
+        isSameProduct: isSameProduct,
+        thresholdMet: thresholdMet,
+        buy: buy,
+        getPerSet: getPerSet,
+        isRepeatable: isRepeatable,
+      );
+
+  final String discountId;
+  final String discountGroupType;
+  final String discountName;
+
+  /// `productDiscount` dagi belgi: 'Buy X Get Y' yoki 'Buy X Get X'.
+  final String typeName;
 
   /// Shu chegirma beradigan tekin miqdor (isRepeatable hisobga olingan).
   final num qty;
 
   /// "X olsa X tekin" — sotib olinadigan va tekin mahsulot bir xil.
   final bool isSameProduct;
+
+  /// Savat bo'yicha sharti bajarilganmi (faqat "X olsa X tekin" uchun false
+  /// bo'lishi mumkin — boshqalari bajarilmasa guruhga kirmaydi).
+  final bool thresholdMet;
+
+  /// Aksiya sozlamasi: nechta olsa ([buy]) nechta tekin ([getPerSet]).
+  final num buy;
+  final num getPerSet;
+  final bool isRepeatable;
+}
+
+/// [DiscountEffectsController._collectBxgyShares] natijasi.
+class _BxgyPlan {
+  _BxgyPlan(this.grouped, this.notMet);
+
+  /// Tekin mahsulot ID → uni beradigan ulushlar (aksiyalar tartibida).
+  final Map<String, List<_FreeShare>> grouped;
+
+  /// Sharti bajarilmagan "boshqa mahsulot → X" aksiyalarining X lari.
+  final Set<String> notMet;
 }

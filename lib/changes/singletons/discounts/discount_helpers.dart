@@ -281,6 +281,8 @@ class DiscountHelpers {
           discountId: dis.id ?? '',
           discountName: dis.displayName ?? '',
           discountGroupType: dis.discountGroupType!.id,
+          getPerSet: buyXGetY.getProductsAmount ?? 0,
+          isRepeatable: dis.isRepeatable == true,
         );
 
     if (length1 == buyXGetY.productsToBuy!.length) {
@@ -400,6 +402,7 @@ static List<ReturnedGiftX> _getBuyXGetXAsGift(
           discountName: dis.displayName ?? '',
           discountGroupType: dis.discountGroupType!.id,
           isRepeatable: dis.isRepeatable ?? false,   // ← BU YERDA UZATAMIZ
+          getPerSet: buyXGetX.getProductsAmount ?? 0,
         ));
       }
       continue;
@@ -427,6 +430,7 @@ static List<ReturnedGiftX> _getBuyXGetXAsGift(
         discountName: dis.displayName ?? '',
         discountGroupType: dis.discountGroupType!.id,
         isRepeatable: dis.isRepeatable ?? false,
+        getPerSet: buyXGetX.getProductsAmount ?? 0,
       ));
     }
   }
