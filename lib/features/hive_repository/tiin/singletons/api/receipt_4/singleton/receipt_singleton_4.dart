@@ -128,10 +128,17 @@ class ReceiptSingleton4 {
     Map<String, List<String>> allBoxMarks = {};
     Map<String, int> totalBoxQuantity = {};
     Map<String, int> boxValueMap = {};
+    // Har qatorning aksiya yozuvlari. Ilgari faqat birinchi qatorniki qolardi:
+    // markirovkada (har KM alohida qator) serverga aksiyalar bo'yicha chegirma
+    // kam ketardi (EC6: 12 000 o'rniga 3 000).
+    Map<String, List<ProductDiscountModel>> allDiscounts = {};
+    Map<String, int> lineCount = {};
 
     for (ReceiptModelSoldItem4 r in receiptModel4.soldItemList) {
       // Bir xil productId dagi barcha itemlar (box, individual, utsenka) birlashtiriladi
       final key = r.productId;
+      allDiscounts.putIfAbsent(key, () => []).addAll(r.productDiscount);
+      lineCount[key] = (lineCount[key] ?? 0) + 1;
 
       // Actual amount paid per item (not normalized): box price already represents N units
       if (uniqueItems.containsKey(key)) {
@@ -204,11 +211,45 @@ class ReceiptSingleton4 {
 
       item.mark = (allMarks[key] ?? []).join('\n');
       item.boxMark = (allBoxMarks[key] ?? []).join('\n');
+
+      // Bitta qatorli mahsulot — yozuvlar o'zgarishsiz qoladi.
+      if ((lineCount[key] ?? 0) > 1) {
+        final merged = mergeDiscountRecords(allDiscounts[key] ?? const []);
+        item.productDiscount
+          ..clear()
+          ..addAll(merged);
+      }
     }
 
     receiptModel4.soldItemList.clear();
     receiptModel4.soldItemList.addAll(uniqueItems.values.toList());
     return receiptModel4;
+  }
+
+  /// Bir mahsulot qatorlaridagi aksiya yozuvlari: bir aksiyaniki (idd, bo'sh
+  /// bo'lsa nomi) bitta yozuvga, summasi (`total`) qo'shiladi. Tartib birinchi
+  /// uchrashi bo'yicha. Yagona yozuv asl obyekt bo'lib qoladi.
+  @visibleForTesting
+  static List<ProductDiscountModel> mergeDiscountRecords(
+      List<ProductDiscountModel> records) {
+    final groups = <String, List<ProductDiscountModel>>{};
+    for (final d in records) {
+      groups.putIfAbsent(d.idd.isNotEmpty ? d.idd : d.name, () => []).add(d);
+    }
+    return [
+      for (final g in groups.values)
+        if (g.length == 1)
+          g.first
+        else
+          ProductDiscountModel(
+            idd: g.first.idd,
+            typeId: g.first.typeId,
+            typeName: g.first.typeName,
+            name: g.first.name,
+            value: g.first.value,
+            total: g.fold<double>(0, (s, d) => s + d.total),
+          ),
+    ];
   }
 
   static Future<String> getCheckNo() async {
