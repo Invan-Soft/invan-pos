@@ -575,16 +575,42 @@ class DiscountEffectsController {
 
       if (items.isEmpty) continue;
 
-      num freeQtyLeft = gift.getProductAmount; // nechta tekin berish kerak
+      // Tekin soni SHU YERDA savatdagi JAMI dona bo'yicha hisoblanadi.
+      //
+      // `returnedBuyXGetX` dialog rejimida yig'iladi (getBuyXGetXDiscountsOnly
+      // → `forDialogOnly: true`): undagi `getProductAmount` — aksiya SOZLAMASI,
+      // yozuv esa `totalQty + 1 >= buy` bo'lganda paydo bo'ladi (to'plam hali
+      // to'lmagan bo'lishi mumkin). Ilgari ko'p qatorli yo'l (markirovka — har
+      // skan alohida qator) shu sozlamani to'g'ridan TEKIN SONI deb olardi:
+      // "2 olsa 1 tekin", 2 qator → 1 tekin (0 bo'lishi kerak); takrorlanadigan
+      // aksiyada qator qancha bo'lmasin 1 tekin.
+      final buy = gift.buyAmount.toDouble();
+      final get = (gift.getPerSet ?? gift.getProductAmount).toDouble();
+      final setSize = buy + get;
+      final totalQty =
+          items.fold<double>(0, (sum, item) => sum + _effectiveQty(item));
+
+      num freeQty = 0;
+      if (get > 0 && setSize > 0 && totalQty >= setSize) {
+        freeQty = gift.isRepeatable ? (totalQty / setSize).floor() * get : get;
+      }
+
+      if (freeQty <= 0) {
+        // To'plam to'lmagan — tekin yo'q. Faqat shu aksiya yozuvi bor
+        // qatorlar asl holatiga qaytadi. (Ilgari bitta qatorli yo'l bu holda
+        // ham realPrice ni 1-talik narxga ko'tarardi — tushuvchi pog'ona narxi
+        // yo'qolib, mijoz qimmatroq to'lardi; 0 so'mlik yozuv qoldirardi.)
+        for (final item in items) {
+          if (item.productDiscount.any((d) => d.idd == gift.discountId)) {
+            resetItemDiscount(item);
+          }
+        }
+        continue;
+      }
 
       // ================== 1. BITTA QATOR (oddiy mahsulot) ==================
       if (items.length == 1) {
         final item = items.first;
-        final totalQty = item.saleType == 2
-            ? (item.value * item.boxValue).toDouble()
-            : item.value.toDouble();
-        final buy = gift.buyAmount.toDouble();
-        final get = gift.getProductAmount.toDouble();
 
         // Discount bo'lsa - 3 talik narx emas, 1-chi (asosiy) narxdan hisoblansin
         final prod = ItemsSingleton.getProductById(gift.getProduct?.id ?? '');
@@ -595,20 +621,6 @@ class DiscountEffectsController {
           item.realPrice = firstTierPrice;
           item.onlyPrice = firstTierPrice;
           item.price = firstTierPrice;
-        }
-
-        num freeQty = 0;
-        final setSize = buy + get;
-        if (gift.isRepeatable) {
-          // isRepeatable=true: nechta set bo'lsa shuncha tekin
-          if (totalQty >= setSize) {
-            freeQty = (totalQty / setSize).floor() * get;
-          }
-        } else {
-          // isRepeatable=false: faqat bitta set, qancha olmasin
-          if (totalQty >= setSize) {
-            freeQty = get;
-          }
         }
 
         final paidQty = totalQty - freeQty;
@@ -639,26 +651,38 @@ class DiscountEffectsController {
         item.productDiscount.add(discountModel);
         DiscountSingleton.addDiscountForProduct(item);
       } else {
-        // BuyXGetX: perSetGet == perSetBuy (symmetric), perSet = buy + get = 2 × buyAmount
-        final perSetGet = gift.buyAmount.toDouble();
-        final perSetSize = perSetGet * 2;
+        // ================== 2. BIR NECHTA QATOR ==================
+        // Oxirgi qo'shilgan qatorlar avval tekin bo'ladi.
+        //
+        // Blok qatori tabiiy nisbatgacha cheklanadi (ortiqcha tekin dona
+        // qatorlariga o'tadi): floor(itemQty / (buy + get)) * get. Ilgari
+        // `buy` ikki marta olinardi ("simmetrik" faraz, get == buy) — get != buy
+        // da blok cheklovi noto'g'ri edi.
+        final ordered = items.reversed.toList();
+        final qtys = [for (final item in ordered) _effectiveQty(item)];
+        final alloc = List<double>.filled(ordered.length, 0);
+        num freeQtyLeft = freeQty;
 
-        for (final item in items.reversed) {
-          if (freeQtyLeft <= 0) {
-            resetItemDiscount(item);
-            continue;
-          }
+        for (var i = 0; i < ordered.length && freeQtyLeft > 0; i++) {
+          final naturalCap = ordered[i].saleType == 2
+              ? (qtys[i] / setSize).floor() * get
+              : qtys[i];
+          final take = min<num>(naturalCap, freeQtyLeft).toDouble();
+          alloc[i] = take;
+          freeQtyLeft -= take;
+        }
+        // Tabiiy cheklovlar yetmasa (faqat bloklar, masalan "7+1" va 2 blok)
+        // qolgan tekin bo'sh joyi bor qatorlarga beriladi — tekin yo'qolmaydi.
+        for (var i = 0; i < ordered.length && freeQtyLeft > 0; i++) {
+          final take = min<num>(qtys[i] - alloc[i], freeQtyLeft).toDouble();
+          alloc[i] += take;
+          freeQtyLeft -= take;
+        }
 
-          final itemQty = item.saleType == 2
-              ? (item.value * item.boxValue).toDouble()
-              : item.value.toDouble();
-
-          // Box: cap free at natural ratio so excess free slots pass to individual items.
-          // Individual: can absorb all remaining free slots (up to itemQty).
-          final naturalCap = item.saleType == 2
-              ? (itemQty / perSetSize).floor() * perSetGet
-              : itemQty;
-          final freeInThis = min(naturalCap, freeQtyLeft);
+        for (var i = 0; i < ordered.length; i++) {
+          final item = ordered[i];
+          final itemQty = qtys[i];
+          final freeInThis = alloc[i];
 
           if (freeInThis <= 0) {
             resetItemDiscount(item);
@@ -670,7 +694,6 @@ class DiscountEffectsController {
             item.price = 0;
             item.discountPercent = 100;
             item.singleDiscount = item.realPrice;
-            freeQtyLeft -= itemQty;
           } else {
             // Qisman tekin
             final paidQty = itemQty - freeInThis;
@@ -678,7 +701,6 @@ class DiscountEffectsController {
             item.price = item.realPrice * ratio;
             item.discountPercent = 100 - (ratio * 100);
             item.singleDiscount = (item.realPrice * freeInThis) / itemQty;
-            freeQtyLeft -= freeInThis;
           }
 
           // Discount model
@@ -705,6 +727,11 @@ class DiscountEffectsController {
   /// [productId] uchun savatdagi umumiy dona soni (blok qatorlari donaga
   /// yoyiladi). Qo'lda narxi tuzatilgan va o'chirilgan qatorlar hisobga
   /// olinmaydi.
+  /// Qatorning dona soni (blok — `value × boxValue`).
+  static double _effectiveQty(ReceiptModelSoldItem4 item) => item.saleType == 2
+      ? (item.value * item.boxValue).toDouble()
+      : item.value.toDouble();
+
   static num _cartQtyOf(List<ReceiptModelSoldItem4> cart, String productId) =>
       cart
           .where((p) =>

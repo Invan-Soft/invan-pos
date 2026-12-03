@@ -614,7 +614,7 @@ void main() {
     });
 
     testWidgets(
-      '[BUG] 3+1: 3 ta (tekin hali yo\'q, set = 4) → sof 4500 bo\'lishi kerak',
+      '3+1: 3 ta (tekin hali yo\'q, set = 4) → sof pog\'ona 4500',
       (tester) async {
         await addDiscount(tester, bxgx(buy: 3));
         final ctx = await appContext(tester);
@@ -624,8 +624,7 @@ void main() {
         expectRow(r, kFalling, 3, 0, why: '(tekin 0 — sof pog\'ona)');
         expect(r.price, 4500);
       },
-      // BUG (eski, tuzatish tegmagan useBuyXGetXProducts): discount_helpers.dart:383 (totalQty + 1 >= buy) ro'yxatga qo'shadi, discount_effects_controller.dart:403 tekin soni (0) hisoblanishidan OLDIN realPrice ni 1-talik 5000 ga ko'taradi.
-      skip: true,
+      // Ilgari BUG edi (skip): discount_helpers (totalQty + 1 >= buy) ro'yxatga qo'shadi, useBuyXGetXProducts tekin soni (0) hisoblanishidan OLDIN realPrice ni 1-talik 5000 ga ko'tarardi. 29-task (2026-12-03): tekin 0 bo'lsa narxga tegilmaydi.
     );
   });
 

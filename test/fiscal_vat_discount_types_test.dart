@@ -618,18 +618,15 @@ void main() {
       expect(it['VAT'], closeTo(1607142, 1));
     });
 
-    // ⚠️ QAYD ETILGAN XATTI-HARAKAT (bu branch'da tuzatilmadi — diskont
-    // mexanizmi, QQS'ga aloqasi yo'q). Bir mahsulot bir nechta qatorda bo'lsa
-    // (markirovka: har KM value=1), `useBuyXGetXProducts` ning ko'p qatorli
-    // yo'li `gift.getProductAmount` ni ishlatadi, u esa
-    // `getBuyXGetXDiscountsOnly` da `forDialogOnly: true` bilan olingani uchun
-    // XOM "get" soni (1), hisoblangan tekin soni (floor(4/2)×1 = 2) EMAS.
-    // Natija: 1+1 takrorlanuvchi, 4 ta KM → faqat 1 tasi tekin (bitta qatorda
-    // 4 dona bo'lsa 2 tasi tekin — yuqoridagi testlar). Alohida task.
+    // Bir mahsulot bir nechta qatorda (markirovka: har KM value=1). Ilgari
+    // `useBuyXGetXProducts` ning ko'p qatorli yo'li `gift.getProductAmount` ni
+    // (dialog rejimidagi XOM "get" = 1) tekin soni deb olardi — 4 ta KM da
+    // faqat 1 tasi tekin edi. 29-task (2026-12-03) da tuzatildi: tekin soni
+    // jami dona bo'yicha, floor(4/2)×1 = 2 (bitta qatorda 4 dona bilan bir xil).
     //
     // Bu test QQS uchun: qaysi qator tekin bo'lmasin, har qatorda
     // VAT = (Price − Discount − Other) × p/(100+p) va KM Label'da ketadi.
-    test('QAYD: 1+1 markirovkali (4 ta KM alohida qator) — hozir 1 tasi tekin, QQS har qatorda netdan',
+    test('1+1 markirovkali (4 ta KM alohida qator) — 2 tasi tekin, QQS har qatorda netdan',
         () async {
       await seed([bxgx(buy: 1, get: 1, productId: 'tovar', repeat: true)]);
       final p = freshProvider();
@@ -650,13 +647,13 @@ void main() {
         sumPrice += n(items[i], 'Price');
       }
       expect(sumPrice, 20000000);
-      // Hozirgi xatti-harakat: 1 dona tekin (to'g'risi 2 bo'lishi kerak edi)
-      expect(sumDisc, closeTo(5000000, 4));
+      // 2 dona tekin (ilgari ko'p qatorli xato tufayli 1 edi)
+      expect(sumDisc, closeTo(10000000, 4));
       final free = items.where((e) => n(e, 'Discount') == n(e, 'Price')).toList();
-      expect(free.length, 1);
-      expect(free.single['VAT'], 0);
-      // To'langan 3 qator: har biri 5 000 000 × 12/112 = 535 714
-      expect(sumVat, closeTo(3 * 535714, 4));
+      expect(free.length, 2);
+      expect(free.every((e) => e['VAT'] == 0), isTrue);
+      // To'langan 2 qator: har biri 5 000 000 × 12/112 = 535 714
+      expect(sumVat, closeTo(2 * 535714, 4));
     });
 
     test('3+1, 2 dona (shart bajarilmagan): chegirma yo\'q, QQS to\'liq', () async {
