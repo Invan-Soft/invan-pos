@@ -2,6 +2,8 @@
     @author Suxrob Sattorov, 1/29/2025, 11:59 AM
 */
 
+import 'dart:math' show min;
+
 import 'package:flutter/foundation.dart';
 import 'package:invan2/changes/models/product_discount_model.dart';
 import 'package:invan2/utils/utils.dart';
@@ -217,6 +219,9 @@ class DiscountHelpers {
     double length1 = 0;
     double length2 = 0;
     double value = 0;
+    // isRepeatable: to'liq to'plamlar soni. Ro'yxatda bir nechta "sotib
+    // olinadigan" mahsulot bo'lsa (hammasi shart) — eng kami hal qiladi.
+    int? minSets;
 
     // Markirovkali mahsulotlar bir xil productId bilan alohida entry sifatida
     // qo'shiladi (har biri value=1). Box mahsulotlar uchun real dona soni ishlatiladi.
@@ -258,6 +263,9 @@ class DiscountHelpers {
           buyXGetY.buyProductsAmount! <= totalQty) {
         length1++;
         value = totalQty;
+        final buy = buyXGetY.buyProductsAmount!;
+        final sets = buy > 0 ? (totalQty / buy).floor() : 0;
+        minSets = minSets == null ? sets : min(minSets, sets);
       } else if (productsToBuy.id == buyXGetY.productToGet!.id &&
           totalQty > 0) {
         length2++;
@@ -278,12 +286,15 @@ class DiscountHelpers {
     if (length1 == buyXGetY.productsToBuy!.length) {
       _printDiscountName('Buy X Get Y');
       if (dis.isRepeatable == true) {
-        final qty = ((buyXGetY.getProductsAmount ?? 0).toDouble() *
-                (value / buyXGetY.buyProductsAmount!.toInt()))
-            .toInt();
+        // Har TO'LIQ to'plam uchun `get` ta: floor(son / buy) * get.
+        //
+        // Ilgari `(get * (son / buy)).toInt()` edi — get > 1 da chala to'plam
+        // ham tekin berardi (2 olsa 2 tekin, 3 ta olsa 3 ta tekin chiqardi,
+        // to'g'risi 2), va bir nechta mahsulotli ro'yxatda ro'yxatning
+        // OXIRGI mahsuloti soni olinardi (tartibga bog'liq edi).
+        final qty = (minSets ?? 0) * (buyXGetY.getProductsAmount ?? 0);
         return buildResult(qty);
       } else {
-
         return buildResult(buyXGetY.getProductsAmount ?? 0);
       }
     }

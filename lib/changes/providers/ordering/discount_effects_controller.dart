@@ -123,6 +123,18 @@ class DiscountEffectsController {
 
     final orderedProducts = cart;
 
+    // 1-bosqich: har chegirmaning sharti tekshiriladi, natija TEKIN MAHSULOT
+    // bo'yicha guruhlanadi.
+    //
+    // Bitta tekin mahsulotni bir nechta ALOHIDA chegirma berishi mumkin
+    // ("A olsa X tekin", "B olsa X tekin", "C olsa X tekin"). Ilgari har
+    // chegirma X qatorini noldan qayta hisoblardi va oxirgisi oldingisini
+    // bosib ketardi: A+B+C+3X da faqat 1 ta X tekin bo'lardi, X qatoridagi
+    // chegirma yozuvlari esa har biri to'liq summani da'vo qilardi (serverga
+    // haqiqatdagidan ko'p chegirma ketardi). Endi ulushlar YIG'ILADI.
+    final grouped = <String, List<_FreeShare>>{};
+    final notMet = <String>{};
+
     for (final returnedProduct in returnedProducts.values) {
       final mustQty = returnedProduct.mustProductQuantity ?? 0;
       final availableProducts = returnedProduct.availableProducts;
@@ -169,95 +181,155 @@ class DiscountEffectsController {
       }
 
       if (!thresholdMet) {
-        for (final item in orderedProducts) {
-          if (item.productId == returnedProductId) {
-            resetItemDiscount(item);
-          }
-        }
+        notMet.add(returnedProductId);
         continue;
       }
 
-      final prod = ItemsSingleton.getProductById(returnedProductId);
-      final firstTierPrice = (prod != null)
-          ? ItemsSingleton.onePrice(prod.shopPrices).toDouble()
-          : 0.0;
+      grouped.putIfAbsent(returnedProductId, () => []).add(_FreeShare(
+            product: returnedProduct,
+            qty: returnedProductQty,
+            isSameProduct: isSameProduct,
+          ));
+    }
 
-      // Tegishli barcha qatorlar (to'lanadigan + tekin bo'ladigan)
-      final eligibleItems = orderedProducts
-          .where((item) =>
-              item.productId == returnedProductId &&
-              !item.isPriceOnlyChanged &&
-              !item.isPriceChanged &&
-              !(item.isDeleted ?? false))
-          .toList();
-
-      // Box itemlar (katta effectiveQty) avval ishlansin — individual itemlar keyinida
-      eligibleItems.sort((a, b) {
-        final aQty = a.saleType == 2 ? (a.value * a.boxValue) : a.value;
-        final bQty = b.saleType == 2 ? (b.value * b.boxValue) : b.value;
-        return bQty.compareTo(aQty);
-      });
-
-      num freeLeft = returnedProductQty;
-
-      for (final item in eligibleItems) {
-        // 1. Pog'ona narxi 1-talikdan ARZON bo'lsa (ulgurji chegirma) —
-        // tekin mahsulot bilan ikki marta chegirma bo'lmasin, 1-talik narx
-        // qo'yiladi. Pog'ona QIMMAT bo'lsa (ko'p olsa narx oshadi) tegilmaydi —
-        // aks holda kassa pog'ona narxini yo'qotib, 1-talikda sotardi.
-        // useBuyXGetXProducts bilan bir xil qoida.
-        if (firstTierPrice > 0) {
-          final adjustedFirstTierPrice = item.saleType == 2
-              ? firstTierPrice * item.boxValue
-              : firstTierPrice;
-          if (adjustedFirstTierPrice > item.realPrice) {
-            item.realPrice = adjustedFirstTierPrice;
-            item.onlyPrice = adjustedFirstTierPrice;
-          }
+    // Sharti bajarilmagan tekin mahsulot asl narxiga qaytadi — lekin shu
+    // mahsulotni BOSHQA chegirma berayotgan bo'lsa, qaytarilmaydi (ilgari
+    // shart bajarilmagan chegirma oldingi chegirmaning natijasini o'chirardi).
+    for (final id in notMet) {
+      if (grouped.containsKey(id)) continue;
+      for (final item in orderedProducts) {
+        if (item.productId == id) {
+          resetItemDiscount(item);
         }
+      }
+    }
 
-        if (freeLeft <= 0) {
-          // To'lanadigan qator — chegirmasiz qoladi
-          item.price = item.realPrice;
-          item.discountPercent = 0;
-          item.singleDiscount = 0;
-          resetItemDiscount(item); // eski chegirmalarni tozalaydi
-          continue;
+    // 2-bosqich: har tekin mahsulotga uning barcha ulushlari birga qo'llanadi.
+    for (final entry in grouped.entries) {
+      final shares = entry.value;
+      if (shares.length > 1 && shares.any((s) => s.isSameProduct)) {
+        // "X olsa X tekin" (o'zi bilan o'zi) boshqa chegirmalar bilan bir
+        // tekin mahsulotda kelsa, ulushlarni yig'ib bo'lmaydi: to'lanadigan
+        // X lar ham shartga kiradi, yig'indi ortiqcha tekin berib yuboradi.
+        // Admin panel buni deyarli yaratmaydi — eski xulq saqlanadi
+        // (chegirmalar ketma-ket, alohida qo'llanadi).
+        for (final share in shares) {
+          _applyFreeShares(orderedProducts, entry.key, [share]);
         }
-
-        final itemQty = item.saleType == 2
-            ? (item.value * item.boxValue).toDouble()
-            : item.value.toDouble();
-        final effectiveFree = freeLeft >= itemQty ? itemQty : freeLeft;
-        freeLeft -= effectiveFree;
-
-        final paidQty = itemQty - effectiveFree;
-        final ratio = paidQty / itemQty;
-
-        item
-          ..price = item.realPrice * ratio
-          ..discountPercent = 100 - (ratio * 100)
-          ..singleDiscount = (item.realPrice * effectiveFree) / itemQty;
-
-        item.discount.clear();
-
-        final discountModel = ProductDiscountModel(
-          idd: returnedProduct.discountId ?? '',
-          typeId: returnedProduct.discountGroupType ?? '',
-          typeName: 'Buy X Get Y',
-          name: returnedProduct.discountName ?? '',
-          value: item.discountPercent ?? 100,
-          total: item.singleDiscount * item.value,
-        );
-
-        item.productDiscount.removeWhere((e) => e.idd == discountModel.idd);
-        item.productDiscount.add(discountModel);
-        DiscountSingleton.addDiscountForProduct(item);
+      } else {
+        _applyFreeShares(orderedProducts, entry.key, shares);
       }
     }
 
     // (ro'yxat havolasi o'zgarmaydi — qayta tayinlash no-op edi)
     _notify();
+  }
+
+  /// Bitta tekin mahsulot ([returnedProductId]) qatorlariga uni beradigan
+  /// chegirmalar ulushlarini ([shares]) qo'llaydi.
+  ///
+  /// Jami tekin = ulushlar yig'indisi, savatdagi miqdor bilan cheklanadi
+  /// (ortig'i to'lanadi). Har qatordagi tekin miqdor chegirmalar o'rtasida
+  /// tartib bo'yicha taqsimlanadi va har chegirma yozuviga FAQAT o'z ulushi
+  /// yoziladi — serverga ketadigan chegirmalar yig'indisi qatorning haqiqiy
+  /// chegirmasiga teng bo'ladi. Bitta ulush bilan chaqirilsa — ilgarigi
+  /// bitta-chegirma xulqi bilan aynan bir xil.
+  void _applyFreeShares(
+    List<ReceiptModelSoldItem4> orderedProducts,
+    String returnedProductId,
+    List<_FreeShare> shares,
+  ) {
+    final prod = ItemsSingleton.getProductById(returnedProductId);
+    final firstTierPrice = (prod != null)
+        ? ItemsSingleton.onePrice(prod.shopPrices).toDouble()
+        : 0.0;
+
+    // Tegishli barcha qatorlar (to'lanadigan + tekin bo'ladigan)
+    final eligibleItems = orderedProducts
+        .where((item) =>
+            item.productId == returnedProductId &&
+            !item.isPriceOnlyChanged &&
+            !item.isPriceChanged &&
+            !(item.isDeleted ?? false))
+        .toList();
+
+    // Box itemlar (katta effectiveQty) avval ishlansin — individual itemlar keyinida
+    eligibleItems.sort((a, b) {
+      final aQty = a.saleType == 2 ? (a.value * a.boxValue) : a.value;
+      final bQty = b.saleType == 2 ? (b.value * b.boxValue) : b.value;
+      return bQty.compareTo(aQty);
+    });
+
+    final shareIds = shares.map((s) => s.product.discountId ?? '').toSet();
+    final remaining = [for (final s in shares) s.qty];
+    num freeLeft = remaining.fold<num>(0, (sum, q) => sum + q);
+    var cursor = 0;
+
+    for (final item in eligibleItems) {
+      // 1. Pog'ona narxi 1-talikdan ARZON bo'lsa (ulgurji chegirma) —
+      // tekin mahsulot bilan ikki marta chegirma bo'lmasin, 1-talik narx
+      // qo'yiladi. Pog'ona QIMMAT bo'lsa (ko'p olsa narx oshadi) tegilmaydi —
+      // aks holda kassa pog'ona narxini yo'qotib, 1-talikda sotardi.
+      // useBuyXGetXProducts bilan bir xil qoida.
+      if (firstTierPrice > 0) {
+        final adjustedFirstTierPrice = item.saleType == 2
+            ? firstTierPrice * item.boxValue
+            : firstTierPrice;
+        if (adjustedFirstTierPrice > item.realPrice) {
+          item.realPrice = adjustedFirstTierPrice;
+          item.onlyPrice = adjustedFirstTierPrice;
+        }
+      }
+
+      if (freeLeft <= 0) {
+        // To'lanadigan qator — chegirmasiz qoladi
+        item.price = item.realPrice;
+        item.discountPercent = 0;
+        item.singleDiscount = 0;
+        resetItemDiscount(item); // eski chegirmalarni tozalaydi
+        continue;
+      }
+
+      final itemQty = item.saleType == 2
+          ? (item.value * item.boxValue).toDouble()
+          : item.value.toDouble();
+      final effectiveFree = freeLeft >= itemQty ? itemQty : freeLeft;
+      freeLeft -= effectiveFree;
+
+      final paidQty = itemQty - effectiveFree;
+      final ratio = paidQty / itemQty;
+
+      item
+        ..price = item.realPrice * ratio
+        ..discountPercent = 100 - (ratio * 100)
+        ..singleDiscount = (item.realPrice * effectiveFree) / itemQty;
+
+      item.discount.clear();
+      item.productDiscount.removeWhere((e) => shareIds.contains(e.idd));
+
+      // Qatordagi tekin miqdorni chegirmalar o'rtasida taqsimlash.
+      num toAssign = effectiveFree;
+      while (toAssign > 0 && cursor < shares.length) {
+        final take = min(remaining[cursor], toAssign);
+        if (take > 0) {
+          final share = shares[cursor].product;
+          item.productDiscount.add(ProductDiscountModel(
+            idd: share.discountId ?? '',
+            typeId: share.discountGroupType ?? '',
+            typeName: 'Buy X Get Y',
+            name: share.discountName ?? '',
+            value: item.discountPercent ?? 100,
+            // = singleDiscount * value, faqat shu chegirmaning ulushi uchun
+            total: item.realPrice * take / itemQty * item.value,
+          ));
+          remaining[cursor] -= take;
+          toAssign -= take;
+        }
+        if (remaining[cursor] <= 0) cursor++;
+      }
+
+      DiscountSingleton.addDiscountForProduct(item);
+    }
   }
 
   void useFreeGiftProducts(List<ReceiptModelSoldItem4> cart) {
@@ -573,4 +645,21 @@ class DiscountEffectsController {
     item.productDiscount.add(productDiscountModel);
     return item;
   }
+}
+
+/// Bitta chegirmaning bitta tekin mahsulotdagi ulushi (useFreeProducts uchun).
+class _FreeShare {
+  _FreeShare({
+    required this.product,
+    required this.qty,
+    required this.isSameProduct,
+  });
+
+  final ReturnedProduct product;
+
+  /// Shu chegirma beradigan tekin miqdor (isRepeatable hisobga olingan).
+  final num qty;
+
+  /// "X olsa X tekin" — sotib olinadigan va tekin mahsulot bir xil.
+  final bool isSameProduct;
 }
