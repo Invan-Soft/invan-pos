@@ -20,6 +20,7 @@ import 'package:invan2/changes/dialogs/payme_dialog.dart';
 import 'package:invan2/changes/providers/ordering/discount_effects_controller.dart';
 import 'package:invan2/changes/providers/ordering/catalog_navigation_controller.dart';
 import 'package:invan2/changes/providers/ordering/payment_tally_controller.dart';
+import 'package:invan2/changes/providers/ordering/zero_price_prompt.dart';
 import 'package:invan2/changes/domain/barcode/barcode_classifier.dart';
 import 'package:invan2/changes/domain/barcode/scanned_product_lookup.dart';
 import 'package:invan2/changes/domain/barcode/tarozi_label.dart';
@@ -41,6 +42,7 @@ import 'package:invan2/changes/domain/cart/client_discount.dart';
 import 'package:invan2/changes/domain/cart/invoice_row_builder.dart';
 import 'package:invan2/changes/domain/cart/marked_row_builder.dart';
 import 'package:invan2/changes/domain/cart/sold_item_builder.dart';
+import 'package:invan2/changes/domain/cart/zero_price_rules.dart';
 import 'package:invan2/changes/services/fiscal_terminal_id.dart';
 import 'package:invan2/changes/services/onkm_validator.dart';
 import 'package:invan2/changes/domain/marking/mark_validator.dart';
@@ -379,7 +381,7 @@ class OrderingProvider4 extends ChangeNotifier {
       }
 
       final isKg = _isKg(product);
-      final price =
+      double price =
           ItemsSingleton.finalPrice(product, value.toInt(), isKg, isFirst: true)
               .toDouble();
 
@@ -405,11 +407,22 @@ class OrderingProvider4 extends ChangeNotifier {
       final isMarking =
           markCheckEnabled && (product.isMarking == true || isMarkingByMxik);
 
+      // Narxi 0: kassir narx yozadi (editPrice yoki PIN), mahsulot qo'lda
+      // narx bilan qo'shiladi. Bekor qilinsa hech narsa qo'shilmaydi.
+      double? manualPrice;
+      if (price <= 0 && value > 0) {
+        manualPrice = await _resolveZeroPrice(context, product, isKg: isKg);
+        if (manualPrice == null || !context.mounted) return;
+        price = manualPrice;
+      }
+
       if (isMarking && price > 0) {
-        await _handleMarkingProduct(context, product, price);
+        await _handleMarkingProduct(context, product, price,
+            manualPrice: manualPrice);
         return;
       } else {
-        await _handleRegularProduct(context, product, value, price, isKg);
+        await _handleRegularProduct(context, product, value, price, isKg,
+            manualPrice: manualPrice);
       }
 
       if (!_applyExistingManualPrice(product.id)) {
@@ -576,7 +589,8 @@ class OrderingProvider4 extends ChangeNotifier {
   bool _isKg(ItemModel product) => RowRepricer.isKg(product);
 
   Future<void> _handleMarkingProduct(
-      BuildContext context, ItemModel product, double price) async {
+      BuildContext context, ItemModel product, double price,
+      {double? manualPrice}) async {
     final isPriceZero = price <= 0;
 
     final isMxikInvalid =
@@ -596,7 +610,7 @@ class OrderingProvider4 extends ChangeNotifier {
       return;
     }
 
-    await marking(context, product);
+    await marking(context, product, manualPrice: manualPrice);
   }
 
   ReceiptModelSoldItem4? _parseUtsenkaQr(String barcode) {
@@ -614,23 +628,32 @@ class OrderingProvider4 extends ChangeNotifier {
   }
 
   Future<void> _handleRegularProduct(BuildContext context, ItemModel product,
-      double value, double price, bool isKg) async {
+      double value, double price, bool isKg,
+      {double? manualPrice}) async {
     final existingIndex = _currentClient.orderedProducts.indexWhere((e) =>
         e.productId == product.id &&
         e.saleType != 2 &&
         (!e.isPriceOnlyChanged || e.singleDiscount == 0));
 
     if (existingIndex != -1) {
-      await _updateExistingProduct(context, product, value, existingIndex);
+      await _updateExistingProduct(context, product, value, existingIndex,
+          manualPrice: manualPrice);
     } else {
-      await _addNewProduct(context, product, value, price, isKg);
+      await _addNewProduct(context, product, value, price, isKg,
+          manualPrice: manualPrice);
     }
   }
 
   Future<void> _updateExistingProduct(
-      BuildContext context, ItemModel product, double value, int index) async {
+      BuildContext context, ItemModel product, double value, int index,
+      {double? manualPrice}) async {
     ReceiptModelSoldItem4 soldItem =
         _currentClient.orderedProducts.removeAt(index);
+
+    // Narxi 0 mahsulot: savatdagi qatori tier narxi (0) ga qaytmasin.
+    if (manualPrice != null && !soldItem.isPriceOnlyChanged) {
+      ZeroPriceRules.applyManualPrice(soldItem, manualPrice);
+    }
 
     final newValue = double.parse((soldItem.value + value).toStringAsFixed(2));
 
@@ -663,11 +686,15 @@ class OrderingProvider4 extends ChangeNotifier {
   }
 
   Future<void> _addNewProduct(BuildContext context, ItemModel product,
-      double value, double price, bool isKg) async {
+      double value, double price, bool isKg,
+      {double? manualPrice}) async {
     double val = double.parse(
         value % 1 == 0 ? value.toStringAsFixed(0) : value.toStringAsFixed(3));
 
     ReceiptModelSoldItem4 soldItem = _createSoldItem(product, price, val, isKg);
+    if (manualPrice != null) {
+      ZeroPriceRules.applyManualPrice(soldItem, manualPrice);
+    }
 
     _applyDiscounts(product, soldItem);
 
@@ -729,6 +756,31 @@ class OrderingProvider4 extends ChangeNotifier {
 
     return false;
   }
+
+  /// Narxi 0 mahsulot uchun DONA narx. Savatda shu mahsulotning qo'lda narxli
+  /// qatori bo'lsa — o'sha narx (qayta so'ralmaydi), aks holda kassirdan
+  /// (`ZeroPricePrompt`). `null` — bekor qilindi, qo'shilmaydi.
+  Future<double?> _resolveZeroPrice(
+    BuildContext context,
+    ItemModel product, {
+    bool isKg = false,
+    int boxValue = 0,
+  }) async {
+    final existing = ZeroPriceRules.existingManualUnitPrice(
+        _currentClient.orderedProducts, product.id);
+    if (existing != null) return existing;
+    if (_zeroPricePromptOpen) return null;
+    _zeroPricePromptOpen = true;
+    try {
+      return await ZeroPricePrompt.ask(context, product,
+          unitHint: ZeroPricePrompt.unitHint(context,
+              isKg: isKg, boxValue: boxValue));
+    } finally {
+      _zeroPricePromptOpen = false;
+    }
+  }
+
+  bool _zeroPricePromptOpen = false;
 
   Future<void> _showZeroPriceDialog(BuildContext context) async {
     await showGeneralDialog(
@@ -804,7 +856,9 @@ class OrderingProvider4 extends ChangeNotifier {
   bool isMarkingDialogDisplaying = false;
   bool isMarkingChecking = false;
 
-  marking(BuildContext context, ItemModel item) async {
+  /// [manualPrice] — narxi 0 mahsulotga kassir yozgan narx (`addProduct`),
+  /// KM tekshirilgach qatorga shu narx qo'yiladi.
+  marking(BuildContext context, ItemModel item, {double? manualPrice}) async {
     bool isKg = false;
     if (item.measurementUnit != null &&
         item.measurementUnit!.shortName != null &&
@@ -813,7 +867,8 @@ class OrderingProvider4 extends ChangeNotifier {
       isKg = true;
     }
 
-    double price = ItemsSingleton.finalPrice(item, 1, isKg).toDouble();
+    double price =
+        manualPrice ?? ItemsSingleton.finalPrice(item, 1, isKg).toDouble();
 
     if (item.mark == null || item.mark!.isEmpty) {
       if (!isMarkingDialogDisplaying) {
@@ -835,7 +890,8 @@ class OrderingProvider4 extends ChangeNotifier {
 
                     if (v.isNotEmpty && v.length > 15) {
                       v = MarkCleaner.fromDialog(v);
-                      await _markingCheck(item, v, context);
+                      await _markingCheck(item, v, context,
+                          manualPrice: manualPrice);
                     } else {
                       return;
                     }
@@ -848,7 +904,8 @@ class OrderingProvider4 extends ChangeNotifier {
 
                     AppNavigation.pop();
 
-                    await _markingCheck(item, v, context);
+                    await _markingCheck(item, v, context,
+                        manualPrice: manualPrice);
                   }
                 },
                 onCancelButtonPressed: () {
@@ -865,7 +922,8 @@ class OrderingProvider4 extends ChangeNotifier {
         return;
       }
     } else {
-      await _markingCheck(item, item.mark ?? '', context);
+      await _markingCheck(item, item.mark ?? '', context,
+          manualPrice: manualPrice);
     }
   }
 
@@ -967,8 +1025,8 @@ class OrderingProvider4 extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _markingCheck(
-      ItemModel item, String v, BuildContext context) async {
+  Future<void> _markingCheck(ItemModel item, String v, BuildContext context,
+      {double? manualPrice}) async {
     if (dialogForMark) return;
 
     final AppLocalizations loc = AppLocalizations.of(context)!;
@@ -1014,7 +1072,7 @@ class OrderingProvider4 extends ChangeNotifier {
               .mark = v;
           notifyListeners();
         } else {
-          addSeperatedProduct(item..mark = v);
+          addSeperatedProduct(item..mark = v, manualPrice: manualPrice);
         }
         return;
       }
@@ -1044,7 +1102,7 @@ class OrderingProvider4 extends ChangeNotifier {
                     ? 'Bu markirovkali mahsulot oldin qo\'shilgan!'
                     : 'Этот отмеченный продукт уже был добавлен ранее!');
               } else {
-                addSeperatedProduct(item..mark = v);
+                addSeperatedProduct(item..mark = v, manualPrice: manualPrice);
               }
             }
             isLoading = false;
@@ -1058,7 +1116,7 @@ class OrderingProvider4 extends ChangeNotifier {
                       ? 'Bu markirovkali mahsulot oldin qo\'shilgan!'
                       : 'Этот отмеченный продукт уже был добавlen ранее!');
                 } else {
-                  addSeperatedProduct(item..mark = v);
+                  addSeperatedProduct(item..mark = v, manualPrice: manualPrice);
                 }
               } else {
                 await _showMarkDialog(loc.ha.toLowerCase() == 'ha'
@@ -1088,7 +1146,7 @@ class OrderingProvider4 extends ChangeNotifier {
           }
         } else {
           if (!MarkedCart.hasMark(_currentClient.orderedProducts, item.id, v)) {
-            addSeperatedProduct(item..mark = v);
+            addSeperatedProduct(item..mark = v, manualPrice: manualPrice);
           } else {
             if (!dialogForMark) {
               setDialogForMark(true);
@@ -1139,7 +1197,7 @@ class OrderingProvider4 extends ChangeNotifier {
               }).then((value) {});
         }
         if (!MarkedCart.hasMark(_currentClient.orderedProducts, item.id, v)) {
-          addSeperatedProduct(item..mark = v);
+          addSeperatedProduct(item..mark = v, manualPrice: manualPrice);
         } else {
           if (!dialogForMark) {
             dialogForMark = true;
@@ -1163,7 +1221,10 @@ class OrderingProvider4 extends ChangeNotifier {
     }
   }
 
-  addSeperatedProduct(ItemModel product) async {
+  /// [manualPrice] — narxi 0 mahsulotga oldinroq (`addProduct` da) yozilgan
+  /// narx. Berilmagan bo'lsa va narx 0 bo'lsa shu yerda so'raladi (KM to'g'ridan
+  /// skanerlanganda).
+  addSeperatedProduct(ItemModel product, {double? manualPrice}) async {
     final freshProduct =
         ItemsSingleton.getProductById(product.id ?? '') ?? product;
 
@@ -1214,12 +1275,25 @@ class OrderingProvider4 extends ChangeNotifier {
       price = ItemsSingleton.finalPrice(freshProduct, 1, isKg).toDouble();
     }
 
+    double? zeroManual;
+    if (price <= 0) {
+      zeroManual = manualPrice ??
+          await _resolveZeroPrice(
+              AppNavigation.navigatorKey.currentContext!, freshProduct,
+              isKg: isKg);
+      if (zeroManual == null) return;
+      price = zeroManual;
+    }
+
     final soldItem = MarkedRowBuilder.build(
       freshProduct,
       price,
       markValue: markValue,
       sellerId: Pref.getString(PrefKeys.cashierId, ""),
     );
+    if (zeroManual != null) {
+      ZeroPriceRules.applyManualPrice(soldItem, zeroManual);
+    }
 
     _currentClient.orderedProducts.insert(0, soldItem);
 
@@ -1277,8 +1351,16 @@ class OrderingProvider4 extends ChangeNotifier {
     final rawBoxValue = freshProduct.boxBarcodeQuantity;
     final boxValue =
         (rawBoxValue == null || rawBoxValue == 0) ? 1 : rawBoxValue.toInt();
-    final unitPrice =
+    double unitPrice =
         ItemsSingleton.finalPrice(freshProduct, boxValue, isKg).toDouble();
+    double? zeroManual;
+    if (unitPrice <= 0) {
+      zeroManual = await _resolveZeroPrice(
+          AppNavigation.navigatorKey.currentContext!, freshProduct,
+          isKg: isKg, boxValue: boxValue);
+      if (zeroManual == null) return;
+      unitPrice = zeroManual;
+    }
     final boxPrice = unitPrice * boxValue;
 
     final existingBoxCount = _currentClient.orderedProducts
@@ -1297,6 +1379,9 @@ class OrderingProvider4 extends ChangeNotifier {
       rawMark: boxMark,
       sellerId: Pref.getString(PrefKeys.cashierId, ''),
     );
+    if (zeroManual != null) {
+      ZeroPriceRules.applyManualPrice(soldItem, zeroManual);
+    }
 
     _currentClient.orderedProducts.insert(0, soldItem);
 

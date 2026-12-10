@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:invan2/app_navigation.dart';
 import 'package:invan2/changes/dialogs/markirovka_dialog.dart';
 import 'package:invan2/changes/dialogs/not_found_product_dialog.dart';
+import 'package:invan2/changes/dialogs/zero_price_entry_dialog.dart';
 import 'package:invan2/changes/models/product/item_model.dart';
 import 'package:invan2/changes/providers/ordering_provider_4.dart';
 import 'package:invan2/changes/singletons/discounts/discount_singleton.dart';
@@ -311,7 +312,10 @@ void main() {
       expect(rows.single.boxValue, 24);
     });
 
-    testWidgets('narxi 0 Fanta KM bilan — "topilmadi" emas, narx 0 yo\'li',
+    // 30-task (2026-12-10): narxi 0 mahsulotga kassir narx yozadi — oyna
+    // narx so'raydi; bekor qilinsa savat bo'sh (to'liq oqim:
+    // test/zero_price_manual_test.dart).
+    testWidgets('narxi 0 Fanta KM bilan — "topilmadi" emas, narx so\'raladi',
         (tester) async {
       useCatalog([fanta(price: 0)]);
       expect(ItemsSingleton.barcodeProducts, isEmpty);
@@ -322,8 +326,13 @@ void main() {
 
       expect(find.byType(NotFoundProductDialog), findsNothing,
           reason: 'narxi 0 mahsulot GS1 tengligi bilan topiladi');
-      await tapOk(tester);
-      expect(active(p), isEmpty, reason: 'narxi 0 — savatga tushmaydi');
+      expect(find.byType(ZeroPriceEntryDialog), findsOneWidget);
+      await tester.tap(find.byKey(const Key('zero_price_cancel')));
+      await pumpFew(tester);
+      await pumpFew(tester); // yopilish animatsiyasi
+      expect(find.byType(ZeroPriceEntryDialog), findsNothing);
+      expect(find.byType(MarkingDialog), findsNothing);
+      expect(active(p), isEmpty, reason: 'narx yozilmadi — savatga tushmaydi');
     });
   });
 
