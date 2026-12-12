@@ -10,6 +10,22 @@ import 'package:pdf/widgets.dart' as pw;
 import 'components/sold_api_components.dart';
 
 class PrintSoldApi {
+  /// Chekdagi "chegirma" qatori: har qator chegirmasi × qator soni.
+  /// 57 va 80 mm chek bir xil hisoblaydi.
+  static double paperDiscount(List<ReceiptModelSoldItem4> items) {
+    double discount = 0;
+    for (final item in items) {
+      if (item.discount.isNotEmpty) {
+        for (final d in item.discount) {
+          discount += d.total * item.value;
+        }
+      } else if (item.singleDiscount > 0) {
+        discount += item.singleDiscount * item.value;
+      }
+    }
+    return discount;
+  }
+
   static Future<Uint8List> generatePdf57({
     required ReceiptModel4 receiptsCreateGroup,
     required double sdacha,
@@ -18,21 +34,14 @@ class PrintSoldApi {
     String? companyName,
     int? copyNumber,
     List<ItemInfo>? itemInfo,
+    bool isSample = false,
   }) async {
     bool doubleReceipt = Pref.getBool(PrefKeys.doubleReceipt, false);
     int restaranReceiptNo = Pref.getInt(PrefKeys.restaurantReceiptNo, 1);
-    double discount = 0;
+    // Chegirma qator SONIGA ko'paytiriladi — 80 mm bilan bir xil (ilgari
+    // 57 mm da 2 dona × 2 500 chegirma "2 500" bo'lib chiqardi).
+    final double discount = paperDiscount(receiptsCreateGroup.soldItemList);
     const client = null;
-    for (int i = 0; i < receiptsCreateGroup.soldItemList.length; i++) {
-      final item57 = receiptsCreateGroup.soldItemList[i];
-      if (item57.discount.isNotEmpty) {
-        for (int n = 0; n < item57.discount.length; n++) {
-          discount += item57.discount[n].total;
-        }
-      } else if (item57.singleDiscount > 0) {
-        discount += item57.singleDiscount;
-      }
-    }
     File? file = await FilePrinterImage.getPrinterImage();
     pw.MemoryImage? memoryImage;
     try {
@@ -69,6 +78,9 @@ class PrintSoldApi {
             child: pw.Column(
               crossAxisAlignment: pw.CrossAxisAlignment.start,
               children: [
+                if (isSample)
+                  SoldApiComponents.buildSampleBanner(myBoldFont, mm,
+                      fontSize: mm * 5),
                 pw.Column(
                     crossAxisAlignment: pw.CrossAxisAlignment.start,
                     children: [
@@ -96,6 +108,7 @@ class PrintSoldApi {
                   method: method,
                   client: client,
                   info: incomInfo,
+                  isSample: isSample,
                 ),
                 SoldApiComponents.buildDashes(myStyle),
                 SoldApiComponents.buildProductList(
@@ -113,6 +126,7 @@ class PrintSoldApi {
                   myBoldStyle,
                   sdacha,
                   discount,
+                  isSample: isSample,
                 ),
                 SoldApiComponents.buildDashes(myStyle),
                 incomInfo != null
@@ -123,15 +137,20 @@ class PrintSoldApi {
                       )
                     : pw.SizedBox(),
                 // SoldApiComponents.buildPosVersionn(myStyle),
-                SoldApiComponents.buildThanks(myBoldStyle),
+                isSample
+                    ? SoldApiComponents.buildSampleFooter(
+                        myStyle, myBoldFont, mm,
+                        fontSize: mm * 5)
+                    : SoldApiComponents.buildThanks(myBoldStyle),
                 // incomInfo?.qrCodeUrl != null
                 //     ? SoldApiComponents.buildThanks(myBoldStyle)
                 //     : pw.SizedBox(),
-                receiptsCreateGroup.hasDept
+                !isSample && receiptsCreateGroup.hasDept
                     ? SoldApiComponents.buildDebtSignature(myStyle)
                     : pw.SizedBox(),
                 pw.SizedBox(height: 8.0),
-                incomInfo == null &&
+                !isSample &&
+                        incomInfo == null &&
                         Pref.getBool('enableQrReceipts', false) == true &&
                         method != 'Api.SendCreditReceipt' &&
                         method != 'Api.SendAdvanceReceipt'
@@ -150,7 +169,8 @@ class PrintSoldApi {
                         ],
                       )
                     : pw.SizedBox(),
-                incomInfo != null &&
+                !isSample &&
+                        incomInfo != null &&
                         incomInfo.qrCodeUrl != null &&
                         method != 'Api.SendCreditReceipt' &&
                         method != 'Api.SendAdvanceReceipt'
@@ -169,7 +189,7 @@ class PrintSoldApi {
                         ],
                       )
                     : pw.SizedBox(),
-                doubleReceipt
+                !isSample && doubleReceipt
                     ? pw.Row(
                         mainAxisAlignment: pw.MainAxisAlignment.center,
                         children: [
@@ -202,22 +222,16 @@ class PrintSoldApi {
     bool? imageAccess,
     bool? isCopy,
     num? clientBalance,
+    bool isSample = false,
   }) async {
     bool doubleReceipt = Pref.getBool(PrefKeys.doubleReceipt, false);
     int restaranReceiptNo = Pref.getInt(PrefKeys.restaurantReceiptNo, 1);
 
-    double discount = 0;
+    // 70+ qatorli chek bo'laklab chiqadi: oxirgi bo'lakda [list] = butun chek —
+    // pastdagi "chegirma" faqat oxirgi bo'lakniki emas, butun chekniki bo'lsin.
+    final double discount =
+        paperDiscount(list ?? receiptsCreateGroup.soldItemList);
     const client = null;
-    for (int i = 0; i < receiptsCreateGroup.soldItemList.length; i++) {
-      final item80 = receiptsCreateGroup.soldItemList[i];
-      if (item80.discount.isNotEmpty) {
-        for (int n = 0; n < item80.discount.length; n++) {
-          discount += item80.discount[n].total * item80.value;
-        }
-      } else if (item80.singleDiscount > 0) {
-        discount += item80.singleDiscount * item80.value;
-      }
-    }
     File? file = await FilePrinterImage.getPrinterImage();
     pw.MemoryImage? memoryImage;
     if (imageAccess == null) {
@@ -277,6 +291,8 @@ class PrintSoldApi {
                 isTop != null || isTop == false
                     ? pw.SizedBox()
                     : pw.Column(children: [
+                        if (isSample)
+                          SoldApiComponents.buildSampleBanner(myBoldFont, mm),
                         isCopy != null && isCopy
                             ? pw.Center(
                                 child: pw.Text(
@@ -303,6 +319,7 @@ class PrintSoldApi {
                           client: client,
                           info: incomInfo,
                           clientBalance: clientBalance,
+                          isSample: isSample,
                         ),
                         SoldApiComponents.buildDashes(myStyle),
                       ]),
@@ -319,7 +336,7 @@ class PrintSoldApi {
                     ? pw.Column(children: [
                         SoldApiComponents.buildBottom(receiptsCreateGroup,
                             myMiniStyle, myBoldStyle, sdacha, discount,
-                            listAll: list),
+                            listAll: list, isSample: isSample),
                         SoldApiComponents.buildDashes(myStyle),
                         incomInfo != null
                             ? SoldApiComponents.buildInfoFromIncom(
@@ -332,12 +349,16 @@ class PrintSoldApi {
                         // incomInfo?.qrCodeUrl != null
                         //     ? SoldApiComponents.buildThanks(myBoldStyle)
                         //     : pw.SizedBox(),
-                        SoldApiComponents.buildThanks(myBoldStyle),
-                        receiptsCreateGroup.hasDept
+                        isSample
+                            ? SoldApiComponents.buildSampleFooter(
+                                myStyle, myBoldFont, mm)
+                            : SoldApiComponents.buildThanks(myBoldStyle),
+                        !isSample && receiptsCreateGroup.hasDept
                             ? SoldApiComponents.buildDebtSignature(myStyle)
                             : pw.SizedBox(),
                         pw.SizedBox(height: 8.0),
-                        incomInfo == null &&
+                        !isSample &&
+                                incomInfo == null &&
                                 Pref.getBool('enableQrReceipts', false) == true &&
                                 method != 'Api.SendCreditReceipt' &&
                                 method != 'Api.SendAdvanceReceipt'
@@ -357,7 +378,8 @@ class PrintSoldApi {
                                 ],
                               )
                             : pw.SizedBox(),
-                        incomInfo != null &&
+                        !isSample &&
+                                incomInfo != null &&
                                 incomInfo.qrCodeUrl != null &&
                                 method != 'Api.SendCreditReceipt' &&
                                 method != 'Api.SendAdvanceReceipt'
@@ -376,7 +398,7 @@ class PrintSoldApi {
                                 ],
                               )
                             : pw.SizedBox(),
-                        doubleReceipt
+                        !isSample && doubleReceipt
                             ? pw.Row(
                                 mainAxisAlignment: pw.MainAxisAlignment.center,
                                 children: [

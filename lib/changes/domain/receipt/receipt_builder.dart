@@ -167,7 +167,21 @@ class ReceiptBuilder {
         item.mark = MarkCleaner.forFiscal(item.mark!);
       }
     }
-    //-------------------------------------------------------------------------
+    normalizeItemDiscounts(receiptModel4, isTpEdited: isTpEdited);
+
+    return receiptModel4;
+  }
+
+  /// Chek qatorlaridagi chegirmani chek uchun normallashtiradi (`singleDiscount`
+  /// va chek darajasidagi `discountVat`).
+  ///
+  /// [build] ichidan aynan ko'chirildi (2026-12-12) — obrazets chek
+  /// (`SampleReceiptBuilder`) ham sotuv cheki bilan BIR XIL ko'rinsin.
+  /// Qatorlarni o'zgartiradi: obrazets uchun savat qatorlarining NUSXASI beriladi.
+  static void normalizeItemDiscounts(
+    ReceiptModel4 receiptModel4, {
+    required bool isTpEdited,
+  }) {
     bool isChanged = false;
     if (!isTpEdited) {
       isChanged = true;
@@ -215,8 +229,6 @@ class ReceiptBuilder {
     }
     receiptModel4.discountVat =
         double.parse(receiptModel4.discountVat.round().toStringAsFixed(1));
-
-    return receiptModel4;
   }
 
   /// OFD-only (fiskal) sotuv cheki.

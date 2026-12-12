@@ -112,8 +112,10 @@ class SoldApiComponents {
     required ClientModel? client,
     required Info? info,
     num? clientBalance,
+    bool isSample = false,
   }) {
-    bool ofd = Pref.getBool(PrefKeys.withOFD, false);
+    // Obrazets: fiskal chekka o'xshamasligi uchun STIR chiqmaydi.
+    bool ofd = !isSample && Pref.getBool(PrefKeys.withOFD, false);
     final pos = Pref.getString(PrefKeys.posName, "not initialized");
     final cashierName = Pref.getString(PrefKeys.cashierName, "not initialized");
     final stir = Pref.getString(PrefKeys.organizationINN, "not initialized");
@@ -142,9 +144,12 @@ class SoldApiComponents {
           children: [
             Pref.getBool(PrefKeys.transactionRD, true)
                 ? pw.Text(
-                    receipt4.isRefund
-                        ? "Chek №:  ${receipt4.externalId} (Qaytarish)"
-                        : "Chek №:  ${receipt4.externalId}",
+                    // Obrazets raqamsiz: sotuv hisoblagichi ishlatilmaydi.
+                    isSample
+                        ? "Chek №:  OBRAZETS"
+                        : receipt4.isRefund
+                            ? "Chek №:  ${receipt4.externalId} (Qaytarish)"
+                            : "Chek №:  ${receipt4.externalId}",
                     style: myStyle,
                   )
                 : pw.Text(""),
@@ -189,7 +194,9 @@ class SoldApiComponents {
               )
             : pw.SizedBox(),
         pw.Text("Kassa:   $pos", style: myStyle),
-        method == 'Api.SendAdvanceReceipt'
+        isSample
+            ? pw.Text("Sotuv turi:   Obrazets (sotuv emas)", style: myStyle)
+            : method == 'Api.SendAdvanceReceipt'
             ? pw.Text("Sotuv turi:   Bo`nak", style: myStyle)
             : method == 'Api.SendCreditReceipt'
                 ? pw.Text("Sotuv turi:   Kredit", style: myStyle)
@@ -628,7 +635,8 @@ class SoldApiComponents {
       pw.TextStyle myStyleBold,
       double sdacha,
       double discount,
-      {List<ReceiptModelSoldItem4>? listAll}) {
+      {List<ReceiptModelSoldItem4>? listAll,
+      bool isSample = false}) {
     if (listAll != null) {
       receiptModel4.soldItemList.clear();
       receiptModel4.soldItemList.addAll(listAll);
@@ -671,6 +679,20 @@ class SoldApiComponents {
                 MoneyFormatter.formatVat.format(discount),
               )
             : pw.SizedBox(height: 0, width: 0),
+        // Obrazets: to'lov bo'lmagan — to'lov turi, karta, qaytim, jamg'arma
+        // qatorlari chiqmaydi.
+        if (!isSample) ..._paymentLines(receiptModel4, myMiniStyle, list, sdacha),
+      ],
+    );
+  }
+
+  static List<pw.Widget> _paymentLines(
+    ReceiptModel4 receiptModel4,
+    pw.TextStyle myMiniStyle,
+    List<PrintingApiHelperTolovTuri> list,
+    double sdacha,
+  ) {
+    return [
         list.length == 1
             ? pw.Column(
                 mainAxisSize: pw.MainAxisSize.min,
@@ -741,6 +763,65 @@ class SoldApiComponents {
                 (receiptModel4.zdachiToCashback ?? 0).toStringAsFixed(1),
               )
             : pw.Container(width: 0, height: 0),
+    ];
+  }
+
+  /// Obrazets chekning tepa/pastki qora bloki: "OBRAZETS" + "SOTUV CHEKI EMAS".
+  /// Termoprinterda qora fon aniq ko'rinadi — chekni sotuv chekidan bir
+  /// qarashda ajratadi.
+  static pw.Widget buildSampleBanner(pw.Font boldFont, double mm,
+      {double? fontSize}) {
+    final double big = fontSize ?? mm * 6.5;
+    return pw.Container(
+      width: double.infinity,
+      margin: pw.EdgeInsets.symmetric(vertical: mm * 1.5),
+      padding: pw.EdgeInsets.symmetric(vertical: mm * 1.5),
+      color: PdfColors.black,
+      child: pw.Column(
+        children: [
+          pw.Text(
+            'OBRAZETS',
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(
+              font: boldFont,
+              fontSize: big,
+              color: PdfColors.white,
+              letterSpacing: mm * 0.6,
+            ),
+          ),
+          pw.Text(
+            'SOTUV CHEKI EMAS',
+            textAlign: pw.TextAlign.center,
+            style: pw.TextStyle(
+              font: boldFont,
+              fontSize: big * 0.45,
+              color: PdfColors.white,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Obrazets chek oxiri: ogohlantirish matni + yana qora blok (chekning
+  /// pastki qismi yirtib olinsa ham "obrazets"ligi ko'rinib tursin).
+  static pw.Widget buildSampleFooter(
+      pw.TextStyle style, pw.Font boldFont, double mm,
+      {double? fontSize}) {
+    return pw.Column(
+      children: [
+        pw.SizedBox(height: mm * 1),
+        pw.Text(
+          "Bu chek to'lovni tasdiqlamaydi va fiskal chek emas.",
+          textAlign: pw.TextAlign.center,
+          style: style,
+        ),
+        pw.Text(
+          "Faqat ma'lumot uchun.",
+          textAlign: pw.TextAlign.center,
+          style: style,
+        ),
+        buildSampleBanner(boldFont, mm, fontSize: fontSize),
       ],
     );
   }

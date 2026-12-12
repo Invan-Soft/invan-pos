@@ -21,6 +21,7 @@ import 'package:invan2/changes/providers/ordering/discount_effects_controller.da
 import 'package:invan2/changes/providers/ordering/catalog_navigation_controller.dart';
 import 'package:invan2/changes/providers/ordering/payment_tally_controller.dart';
 import 'package:invan2/changes/providers/ordering/zero_price_prompt.dart';
+import 'package:invan2/changes/providers/ordering/sample_receipt_action.dart';
 import 'package:invan2/changes/domain/barcode/barcode_classifier.dart';
 import 'package:invan2/changes/domain/barcode/scanned_product_lookup.dart';
 import 'package:invan2/changes/domain/barcode/tarozi_label.dart';
@@ -1910,6 +1911,17 @@ class OrderingProvider4 extends ChangeNotifier {
   bool isShowComment() {
     return _showComments;
   }
+
+  final SampleReceiptAction _sampleReceipt = SampleReceiptAction();
+
+  /// Obrazets chek: joriy savatdan SOTUVSIZ namuna chek chop etadi.
+  /// Savat, chek raqami, smena, server va fiskal o'zgarmaydi
+  /// (qarang: SampleReceiptBuilder).
+  Future<SampleReceiptResult> printSampleReceipt() => _sampleReceipt.run(
+        sixClient: _currentClient,
+        selectedSupplier: _selectedSupplier,
+        isTpEdited: isTpEdited,
+      );
 
   Future<void> pressPaymentButton(BuildContext context) async {
     LogHelper.activity('PAYMENT_PRESS', {

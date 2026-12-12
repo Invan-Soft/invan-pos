@@ -228,7 +228,13 @@ class PrintingMethods {
     }
   }*/
 
-  static Future<void> printCheck(
+  /// Chekni tanlangan printerda chop etadi. Biror narsa chop etilgan (yoki
+  /// macOS'da PDF'ga saqlangan) bo'lsa `true`, printer topilmasa `false`.
+  ///
+  /// [isSample] — obrazets chek (sotuv emas): bitta nusxa, kompaniya nusxalari
+  /// (`companyResipt`/`companyNameDialog`) ishlatilmaydi va TOZALANMAYDI —
+  /// ular keyingi haqiqiy sotuv chekiga tegishli.
+  static Future<bool> printCheck(
     ReceiptModel4 receipt,
     double sdacha, {
     Info? incomInfo,
@@ -237,6 +243,7 @@ class PrintingMethods {
     bool? imageAccess,
     bool? isCopy,
     num? clientBalance,
+    bool isSample = false,
   }) async {
     if (incomInfo != null &&
         (incomInfo.qrCodeUrl == null || incomInfo.qrCodeUrl == 'null')) {
@@ -262,7 +269,7 @@ class PrintingMethods {
     );
 
     if (selectPrinter != null && selectedPrinterModel != null) {
-      int lengthR = Pref.getInt(PrefKeys.companyResipt, 1);
+      int lengthR = isSample ? 1 : Pref.getInt(PrefKeys.companyResipt, 1);
 
       for (int i = 1; i <= lengthR; i++) {
         int limit = 70;
@@ -281,6 +288,7 @@ class PrintingMethods {
             imageAccess: imageAccess,
             isCopy: isCopy,
             clientBalance: clientBalance,
+            isSample: isSample,
           );
         } else {
           int l1 = (receipt.soldItemList.length / limit).toInt();
@@ -305,6 +313,7 @@ class PrintingMethods {
             imageAccess: imageAccess,
             isCopy: isCopy,
             clientBalance: clientBalance,
+            isSample: isSample,
           );
 
           for (int n = 1; n < (l1 - 1); n++) {
@@ -325,6 +334,7 @@ class PrintingMethods {
               imageAccess: imageAccess,
               isCopy: isCopy,
               clientBalance: clientBalance,
+              isSample: isSample,
             );
           }
 
@@ -347,11 +357,15 @@ class PrintingMethods {
             imageAccess: imageAccess,
             isCopy: isCopy,
             clientBalance: clientBalance,
+            isSample: isSample,
           );
         }
       }
-      Pref.removeWithKey(PrefKeys.companyResipt);
-      Pref.removeWithKey(PrefKeys.companyNameDialog);
+      if (!isSample) {
+        Pref.removeWithKey(PrefKeys.companyResipt);
+        Pref.removeWithKey(PrefKeys.companyNameDialog);
+      }
+      return true;
     } else if (Platform.isMacOS) {
       // macOS'da real printer topilmadi. Foydalanuvchi "PDF (faylga saqlash)"
       // soxta printerini saqlagan bo'lsa, chekni PDF fayl sifatida saqlaymiz.
@@ -373,9 +387,12 @@ class PrintingMethods {
           imageAccess: imageAccess,
           isCopy: isCopy,
           clientBalance: clientBalance,
+          isSample: isSample,
         );
+        return true;
       }
     }
+    return false;
   }
 
   /// macOS'da chekni PDF fayl(lar) sifatida ~/Downloads/InVan Cheklar papkasiga
@@ -391,6 +408,7 @@ class PrintingMethods {
     bool? imageAccess,
     bool? isCopy,
     num? clientBalance,
+    bool isSample = false,
   }) async {
     final baseDir =
         await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
@@ -399,8 +417,10 @@ class PrintingMethods {
       folder.createSync(recursive: true);
     }
 
-    final companyName = Pref.getString(PrefKeys.companyNameDialog, "");
-    final int lengthR = Pref.getInt(PrefKeys.companyResipt, 1);
+    final companyName =
+        isSample ? "" : Pref.getString(PrefKeys.companyNameDialog, "");
+    final int lengthR =
+        isSample ? 1 : Pref.getInt(PrefKeys.companyResipt, 1);
 
     String? lastPath;
     for (int i = 1; i <= lengthR; i++) {
@@ -419,6 +439,7 @@ class PrintingMethods {
               imageAccess: imageAccess,
               isCopy: isCopy,
               clientBalance: clientBalance,
+              isSample: isSample,
             )
           : await PrintSoldApi.generatePdf57(
               receiptsCreateGroup: receipt,
@@ -427,19 +448,23 @@ class PrintingMethods {
               companyName: companyName,
               incomInfo: incomInfo,
               itemInfo: itemInfo,
+              isSample: isSample,
             );
 
       final id = receipt.newid.isNotEmpty
           ? receipt.newid
           : '${DateTime.now().millisecondsSinceEpoch}';
       final suffix = lengthR > 1 ? '_$i' : '';
-      final file = File('${folder.path}/chek_$id$suffix.pdf');
+      final prefix = isSample ? 'obrazets' : 'chek';
+      final file = File('${folder.path}/${prefix}_$id$suffix.pdf');
       await file.writeAsBytes(bytes);
       lastPath = file.path;
     }
 
-    Pref.removeWithKey(PrefKeys.companyResipt);
-    Pref.removeWithKey(PrefKeys.companyNameDialog);
+    if (!isSample) {
+      Pref.removeWithKey(PrefKeys.companyResipt);
+      Pref.removeWithKey(PrefKeys.companyNameDialog);
+    }
 
     // Saqlangan faylni Finder'da ochib ko'rsatamiz (foydalanuvchiga feedback).
     try {
@@ -464,7 +489,10 @@ class PrintingMethods {
     bool? imageAccess,
     bool? isCopy,
     num? clientBalance,
+    bool isSample = false,
   }) async {
+    final String companyName =
+        isSample ? "" : Pref.getString(PrefKeys.companyNameDialog, "");
     await Printing.directPrintPdf(
       usePrinterSettings: true,
       printer: selectPrinter,
@@ -479,7 +507,7 @@ class PrintingMethods {
                 sdacha: sdacha,
                 method: method,
                 incomInfo: incomInfo,
-                companyName: Pref.getString(PrefKeys.companyNameDialog, ""),
+                companyName: companyName,
                 copyNumber: i,
                 itemInfo: itemInfo,
                 isCut: isCut != null ? true : null,
@@ -488,14 +516,16 @@ class PrintingMethods {
                 imageAccess: imageAccess,
                 isCopy: isCopy,
                 clientBalance: clientBalance,
+                isSample: isSample,
               )
             : await PrintSoldApi.generatePdf57(
                 receiptsCreateGroup: receipt,
                 sdacha: sdacha,
                 method: method,
-                companyName: Pref.getString(PrefKeys.companyNameDialog, ""),
+                companyName: companyName,
                 incomInfo: incomInfo,
                 itemInfo: itemInfo,
+                isSample: isSample,
               );
       },
     );
