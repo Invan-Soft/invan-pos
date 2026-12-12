@@ -14,6 +14,11 @@
 //     57 va 80 mm PDF to'liq yig'iladi (70+ qatorli bo'laklar ham);
 //   * printCheck(isSample) — kompaniya nusxalari prefiga tegmaydi;
 //   * tugma — bo'sh savatda o'chiq, bosilganda chek chiqadi, savat qoladi.
+//
+// 32-task (2026-12-12): tugma tepadagi panelga ko'chdi, sozlamadan yoqiladi
+// (standart o'chiq); ruxsat — mahsulot o'chirish (`deletePrice`). Ruxsatsiz
+// kassirdan ruxsati bor xodimning paroli so'raladi, chekda "Sotuvchi" — parol
+// kiritgan xodim.
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -23,6 +28,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:invan2/app_navigation.dart';
 import 'package:invan2/changes/domain/receipt/receipt_builder.dart';
+import 'package:invan2/changes/domain/receipt/sample_receipt_access.dart';
 import 'package:invan2/changes/domain/receipt/sample_receipt_builder.dart';
 import 'package:invan2/changes/models/client_model.dart';
 import 'package:invan2/changes/models/discount_model.dart';
@@ -30,6 +36,7 @@ import 'package:invan2/changes/models/six_client_model.dart';
 import 'package:invan2/changes/models/supplier_model.dart';
 import 'package:invan2/changes/providers/ordering/sample_receipt_action.dart';
 import 'package:invan2/changes/providers/ordering_provider_4.dart';
+import 'package:invan2/changes/providers/settings_provider.dart';
 import 'package:invan2/changes/services/cashier_service_time/cashier_service_time_service.dart';
 import 'package:invan2/features/features.dart';
 import 'package:invan2/features/hive_repository/hive_boxes.dart';
@@ -39,6 +46,7 @@ import 'package:invan2/features/home/bloc/barcode_listener_bloc/bl_bloc.dart';
 import 'package:invan2/features/home/features/home_orders/calculation_part/total_price_dialog/bloc/tp_bloc.dart';
 import 'package:invan2/features/home/features/home_orders/calculation_part/total_price_dialog/discount_type_status.dart';
 import 'package:invan2/features/home/features/home_orders/order_buttons/sample_receipt_button.dart';
+import 'package:invan2/features/home/features/operation_on_product/delete_item/input_alert_dialog.dart';
 import 'package:invan2/features/printing/api/components/sold_api_components.dart';
 import 'package:invan2/features/printing/api/print_sold_api.dart';
 import 'package:invan2/features/printing/methods/printing_methods.dart';
@@ -47,6 +55,7 @@ import 'package:invan2/utils/utils.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:provider/provider.dart';
+import 'package:visibility_detector/visibility_detector.dart';
 
 import 'support/provider_harness.dart';
 
@@ -126,6 +135,38 @@ List<String> pdfTexts(pw.Widget root) {
 }
 
 const kSale = 'E';
+
+const kManagerId = 'rahbar-1';
+const kManagerName = 'Rahbar';
+const kManagerPin = '7777';
+const kNoRightsPin = '2222';
+
+/// Joriy kassir ([cashierCanDelete] — mahsulot o'chirish ruxsati), ruxsati
+/// bor rahbar va ruxsatsiz boshqa kassir.
+Future<void> setEmployees({required bool cashierCanDelete}) async {
+  final box = HiveBoxes.getEmployees();
+  await box.clear();
+  await box.add(Employee(
+    user:
+        EmployeeUser(id: kCashierId, firstName: kCashierName, passCode: '1111'),
+    access: EmployeeAccess(deletePrice: cashierCanDelete),
+  ));
+  await box.add(Employee(
+    user: EmployeeUser(
+        id: kManagerId, firstName: kManagerName, passCode: kManagerPin),
+    access: EmployeeAccess(deletePrice: true),
+  ));
+  await box.add(Employee(
+    user: EmployeeUser(
+        id: 'kassir-2', firstName: 'Kassir2', passCode: kNoRightsPin),
+    access: EmployeeAccess(deletePrice: false, receiptHistory: true),
+  ));
+}
+
+Employee manager() => HiveBoxes.getEmployees()
+    .values
+    .cast<Employee>()
+    .firstWhere((e) => e.user?.id == kManagerId);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -412,6 +453,41 @@ void main() {
       expect(calls, 0);
     });
 
+    test('approvedBy: chekda sotuvchi — parol kiritgan xodim, kassir emas',
+        () async {
+      await setEmployees(cashierCanDelete: false);
+      final printed = <ReceiptModel4>[];
+      SampleReceiptAction.printer = (r) async {
+        printed.add(r);
+        return true;
+      };
+      final res = await SampleReceiptAction().run(
+          sixClient: slot([makeSoldItem()]),
+          selectedSupplier: null,
+          isTpEdited: true,
+          approvedBy: manager());
+      expect(res, SampleReceiptResult.printed);
+      expect(printed.single.cashierName, kManagerName);
+      expect(printed.single.cashierId, kManagerId);
+      // Kassir sessiyasi o'zgarmaydi.
+      expect(Pref.getString(PrefKeys.cashierName, ''), kCashierName);
+      expect(Pref.getString(PrefKeys.cashierId, ''), kCashierId);
+    });
+
+    test('approvedBy yo\'q: sotuvchi — joriy kassir', () async {
+      final printed = <ReceiptModel4>[];
+      SampleReceiptAction.printer = (r) async {
+        printed.add(r);
+        return true;
+      };
+      await SampleReceiptAction().run(
+          sixClient: slot([makeSoldItem()]),
+          selectedSupplier: null,
+          isTpEdited: true);
+      expect(printed.single.cashierName, kCashierName);
+      expect(printed.single.cashierId, kCashierId);
+    });
+
     test('provider.printSampleReceipt joriy savatni ishlatadi', () async {
       final printed = <ReceiptModel4>[];
       SampleReceiptAction.printer = (r) async {
@@ -459,6 +535,44 @@ void main() {
       expect(t, contains('Chek №:  E24'));
       expect(t, contains('Sotuv turi:   Sotuv'));
       expect(t.any((s) => s.contains('OBRAZETS')), isFalse);
+    });
+
+    test('obrazets: "Sotuvchi" — chek modelidagi xodim (parol kiritgan)', () {
+      final r = SampleReceiptBuilder.build(
+          sixClient: slot([makeSoldItem()]),
+          selectedSupplier: null,
+          isTpEdited: true,
+          sellerId: kManagerId,
+          sellerName: kManagerName);
+      final t = pdfTexts(SoldApiComponents.buildSoldCheckTop(
+          receipt4: r,
+          method: null,
+          myStyle: style,
+          client: null,
+          info: null,
+          isSample: true));
+      expect(t, contains('Sotuvchi:   $kManagerName'));
+      expect(t, isNot(contains('Sotuvchi:   $kCashierName')));
+    });
+
+    test('obrazets parolsiz: "Sotuvchi" — joriy kassir', () {
+      final t = pdfTexts(SoldApiComponents.buildSoldCheckTop(
+          receipt4: sampleReceipt(),
+          method: null,
+          myStyle: style,
+          client: null,
+          info: null,
+          isSample: true));
+      expect(t, contains('Sotuvchi:   $kCashierName'));
+    });
+
+    test('sotuv cheki "Sotuvchi" eskicha — prefdagi kassir', () {
+      final r = sampleReceipt()
+        ..externalId = 'E24'
+        ..cashierName = 'Boshqa';
+      final t = pdfTexts(SoldApiComponents.buildSoldCheckTop(
+          receipt4: r, method: null, myStyle: style, client: null, info: null));
+      expect(t, contains('Sotuvchi:   $kCashierName'));
     });
 
     test('past: jami bor, to\'lov/qaytim qatorlari yo\'q', () {
@@ -562,13 +676,62 @@ void main() {
     });
   });
 
-  group('Obrazets tugmasi (savat paneli)', () {
+  group('Ruxsat va sozlama', () {
+    test('canPrint: faqat mahsulot o\'chirish (deletePrice) ruxsati', () {
+      Employee e(EmployeeAccess? a) =>
+          Employee(user: EmployeeUser(id: 'x', firstName: 'X'), access: a);
+      expect(SampleReceiptAccess.canPrint(e(EmployeeAccess(deletePrice: true))),
+          isTrue);
+      expect(
+          SampleReceiptAccess.canPrint(e(EmployeeAccess(deletePrice: false))),
+          isFalse);
+      // Boshqa ruxsatlar (chek tarixi, savatni bekor qilish, narx) yetmaydi.
+      expect(
+          SampleReceiptAccess.canPrint(e(EmployeeAccess(
+              receiptHistory: true, deleteS: true, editPrice: true))),
+          isFalse);
+      expect(SampleReceiptAccess.canPrint(e(null)), isFalse);
+      expect(SampleReceiptAccess.canPrint(null), isFalse);
+    });
+
+    test('sotuvchi ismi — PIN bilan kirishdagi kabi firstName', () {
+      final e = Employee(
+          user: EmployeeUser(id: 'r-9', firstName: 'Dilshod', lastName: 'A'));
+      expect(SampleReceiptAccess.sellerName(e), 'Dilshod');
+      expect(SampleReceiptAccess.sellerId(e), 'r-9');
+    });
+
+    test('sozlama: standart o\'chiq, yoqilsa saqlanadi', () async {
+      await Pref.removeWithKey(SettingsProvider.showSampleReceiptButtonKey);
+      expect(SettingsProvider().showSampleReceiptButton, isFalse);
+      final sp = SettingsProvider();
+      int notified = 0;
+      sp.addListener(() => notified++);
+      sp.setShowSampleReceiptButton(true);
+      expect(sp.showSampleReceiptButton, isTrue);
+      expect(notified, 1);
+      expect(SettingsProvider().showSampleReceiptButton, isTrue);
+      sp.setShowSampleReceiptButton(false);
+      expect(SettingsProvider().showSampleReceiptButton, isFalse);
+    });
+  });
+
+  group('Obrazets tugmasi (tepadagi panel)', () {
     late Future<bool> Function(ReceiptModel4) original;
-    setUp(() => original = SampleReceiptAction.printer);
-    tearDown(() => SampleReceiptAction.printer = original);
+    setUp(() {
+      original = SampleReceiptAction.printer;
+      // Parol oynasidagi VisibilityDetector yopilganda 500 ms taymer qoldiradi.
+      VisibilityDetectorController.instance.updateInterval = Duration.zero;
+    });
+    tearDown(() async {
+      SampleReceiptAction.printer = original;
+      await setEmployees(cashierCanDelete: true);
+    });
 
     Future<OrderingProvider4> pump(WidgetTester tester,
-        {String locale = 'uz'}) async {
+        {String locale = 'uz', bool cashierCanDelete = true}) async {
+      await tester.runAsync(
+          () => setEmployees(cashierCanDelete: cashierCanDelete));
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -586,11 +749,12 @@ void main() {
             locale: Locale(locale),
             home: Builder(builder: (c) {
               SizeConfig().init(c);
-              return const Scaffold(
-                body: Center(
-                  child: SizedBox(
-                      width: 140, height: 160, child: SampleReceiptButton()),
+              return Scaffold(
+                appBar: AppBar(
+                  toolbarHeight: SizeConfig.v * 9.2,
+                  actions: const [SampleReceiptButton()],
                 ),
+                body: const SizedBox(),
               );
             }),
           ),
@@ -600,37 +764,62 @@ void main() {
       return p;
     }
 
-    MaterialButton button(WidgetTester t) => t.widget<MaterialButton>(
+    ButtonStyleButton button(WidgetTester t) => t.widget<ButtonStyleButton>(
         find.byKey(const Key('sample_receipt_button')));
 
-    testWidgets('bo\'sh savatda o\'chiq, mahsulot qo\'shilsa yonadi',
-        (tester) async {
-      final p = await pump(tester);
-      expect(find.text('Obrazets\nchek'), findsOneWidget);
-      expect(button(tester).onPressed, isNull);
-      p.getCurrentClient.orderedProducts.add(makeSoldItem());
+    Future<void> addToCart(WidgetTester t, OrderingProvider4 p,
+        {double price = 5000, double value = 1}) async {
+      p.getCurrentClient.orderedProducts
+          .add(makeSoldItem(price: price, value: value));
       p.notifyListeners();
-      await tester.pump();
-      expect(button(tester).onPressed, isNotNull);
-    });
+      await t.pump();
+    }
 
-    testWidgets('bosilganda chek chiqadi, savat qoladi, xabar ko\'rinadi',
-        (tester) async {
+    Future<void> tapButton(WidgetTester t) async {
+      await t.tap(find.byKey(const Key('sample_receipt_button')));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 100));
+    }
+
+    Future<void> enterPin(WidgetTester t, String pin) async {
+      await t.enterText(
+          find.descendant(
+              of: find.byType(InputAlertDialog),
+              matching: find.byType(TextField)),
+          pin);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 300));
+    }
+
+    List<ReceiptModel4> capture() {
       final printed = <ReceiptModel4>[];
       SampleReceiptAction.printer = (r) async {
         printed.add(r);
         return true;
       };
+      return printed;
+    }
+
+    testWidgets('bo\'sh savatda o\'chiq, mahsulot qo\'shilsa yonadi',
+        (tester) async {
       final p = await pump(tester);
-      p.getCurrentClient.orderedProducts
-          .add(makeSoldItem(price: 5000, value: 3));
-      p.notifyListeners();
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('sample_receipt_button')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Obrazets chek'), findsOneWidget);
+      expect(button(tester).onPressed, isNull);
+      await addToCart(tester, p);
+      expect(button(tester).onPressed, isNotNull);
+    });
+
+    testWidgets(
+        'ruxsati bor kassir: parol so\'ralmaydi, chek chiqadi, sotuvchi — kassir',
+        (tester) async {
+      final printed = capture();
+      final p = await pump(tester);
+      await addToCart(tester, p, price: 5000, value: 3);
+      await tapButton(tester);
+      expect(find.byType(InputAlertDialog), findsNothing);
       expect(printed, hasLength(1));
       expect(printed.single.totalPrice, 15000);
+      expect(printed.single.cashierName, kCashierName);
       expect(p.getCurrentClient.orderedProducts, hasLength(1));
       expect(Pref.getInt(PrefKeys.checkNo, 1), 24);
       expect(find.text('Obrazets chek chiqarildi (sotuv qilinmadi)'),
@@ -638,16 +827,76 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     });
 
+    testWidgets(
+        'ruxsatsiz kassir: parol so\'raladi; rahbar paroli — chek, sotuvchi rahbar',
+        (tester) async {
+      final printed = capture();
+      final p = await pump(tester, cashierCanDelete: false);
+      await addToCart(tester, p);
+      await tapButton(tester);
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      expect(printed, isEmpty);
+
+      await enterPin(tester, kManagerPin);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(InputAlertDialog), findsNothing);
+      expect(printed, hasLength(1));
+      expect(printed.single.cashierName, kManagerName);
+      expect(printed.single.cashierId, kManagerId);
+      // Kassir sessiyasi o'zgarmaydi — keyingi sotuv yana kassir nomidan.
+      expect(Pref.getString(PrefKeys.cashierId, ''), kCashierId);
+      expect(Pref.getString(PrefKeys.cashierName, ''), kCashierName);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('ruxsatsiz xodim paroli — chek chiqmaydi, oyna qoladi',
+        (tester) async {
+      final printed = capture();
+      final p = await pump(tester, cashierCanDelete: false);
+      await addToCart(tester, p);
+      await tapButton(tester);
+      await enterPin(tester, kNoRightsPin);
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      // O'z paroli (kassirda ruxsat yo'q) ham o'tmaydi.
+      await enterPin(tester, '1111');
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      // Noto'g'ri parol.
+      await enterPin(tester, '0000');
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      expect(printed, isEmpty);
+      // Oynani yopib, skaner taymerlari tugasin.
+      await tester.tapAt(const Offset(5, 1000));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(InputAlertDialog), findsNothing);
+    });
+
+    testWidgets('parol oynasi yopilsa (bekor) — chek chiqmaydi',
+        (tester) async {
+      final printed = capture();
+      final p = await pump(tester, cashierCanDelete: false);
+      await addToCart(tester, p);
+      await tapButton(tester);
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(5, 1000));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(InputAlertDialog), findsNothing);
+      expect(printed, isEmpty);
+      // Keyingi bosishda yana so'raladi.
+      await tapButton(tester);
+      expect(find.byType(InputAlertDialog), findsOneWidget);
+      await tester.tapAt(const Offset(5, 1000));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('printer yo\'q — ogohlantirish (rus tilida)', (tester) async {
       SampleReceiptAction.printer = (r) async => false;
       final p = await pump(tester, locale: 'ru');
-      expect(find.text('Образец\nчека'), findsOneWidget);
-      p.getCurrentClient.orderedProducts.add(makeSoldItem());
-      p.notifyListeners();
-      await tester.pump();
-      await tester.tap(find.byKey(const Key('sample_receipt_button')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('Образец чека'), findsOneWidget);
+      await addToCart(tester, p);
+      await tapButton(tester);
       expect(find.text('Принтер не выбран — образец не напечатан'),
           findsOneWidget);
       await tester.pump(const Duration(seconds: 4));

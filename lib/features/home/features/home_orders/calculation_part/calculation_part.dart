@@ -7,7 +7,6 @@ import 'package:invan2/features/get_products/singletons/items_singleton.dart';
 import 'package:invan2/features/hive_repository/hive_boxes.dart';
 import 'package:invan2/features/home/bloc/barcode_listener_bloc/bl_bloc.dart';
 import 'package:invan2/features/home/features/home_orders/calculation_part/text_in_row_calculation.dart';
-import 'package:invan2/features/home/features/home_orders/order_buttons/sample_receipt_button.dart';
 import 'package:invan2/utils/utils.dart';
 import 'package:invan2/features/features.dart';
 import 'package:provider/provider.dart';
@@ -103,12 +102,6 @@ class _CalculationPartState extends State<CalculationPart> {
                 ),
               ],
             ),
-          ),
-          // Obrazets chek — sotuvsiz namuna chek (savat o'zgarmaydi).
-          Container(
-            margin: EdgeInsets.only(left: SizeConfig.h * 1.22),
-            width: SizeConfig.h * 7.4,
-            child: const SampleReceiptButton(),
           ),
           Container(
             margin: EdgeInsets.only(left: SizeConfig.h * 1.22),

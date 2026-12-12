@@ -29,6 +29,19 @@ class SettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Tepadagi "Obrazets chek" tugmasi. Standart: o'chiq — do'kon
+  /// sozlamada yoqadi (yangi patch kassirlarga kutilmagan tugma chiqarmasin).
+  static const String showSampleReceiptButtonKey = 'showSampleReceiptButton';
+  bool _showSampleReceiptButton =
+      Pref.getBool(showSampleReceiptButtonKey, false);
+  bool get showSampleReceiptButton => _showSampleReceiptButton;
+
+  void setShowSampleReceiptButton(bool value) {
+    Pref.setBool(showSampleReceiptButtonKey, value);
+    _showSampleReceiptButton = value;
+    notifyListeners();
+  }
+
   Future<Map<String, dynamic>> initPlatformState() async {
     var deviceData = <String, dynamic>{};
 

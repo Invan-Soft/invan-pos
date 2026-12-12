@@ -6,10 +6,12 @@
 // Testlar: test/sample_receipt_test.dart
 
 import 'package:flutter/foundation.dart';
+import 'package:invan2/changes/domain/receipt/sample_receipt_access.dart';
 import 'package:invan2/changes/domain/receipt/sample_receipt_builder.dart';
 import 'package:invan2/changes/models/six_client_model.dart';
 import 'package:invan2/changes/models/supplier_model.dart';
 import 'package:invan2/changes/services/log_helper.dart';
+import 'package:invan2/features/get_employees/model/employees_find_response.dart';
 import 'package:invan2/features/hive_repository/tiin/singletons/api/receipt_4/model/receipt_model_4.dart';
 import 'package:invan2/features/printing/methods/printing_methods.dart';
 import 'package:invan2/utils/constants/pref_keys.dart';
@@ -41,10 +43,13 @@ class SampleReceiptAction {
   bool _busy = false;
   bool get isBusy => _busy;
 
+  /// [approvedBy] — kassirda ruxsat yo'q bo'lganda parol kiritgan xodim:
+  /// chekda "Sotuvchi" shu xodim bo'ladi. null — joriy kassir.
   Future<SampleReceiptResult> run({
     required SixClientModel4 sixClient,
     required SupplierModel? selectedSupplier,
     required bool isTpEdited,
+    Employee? approvedBy,
   }) async {
     if (_busy) return SampleReceiptResult.busy;
     if (!SampleReceiptBuilder.canBuild(sixClient)) {
@@ -58,6 +63,12 @@ class SampleReceiptAction {
         sixClient: sixClient,
         selectedSupplier: selectedSupplier,
         isTpEdited: isTpEdited,
+        sellerId: approvedBy == null
+            ? null
+            : SampleReceiptAccess.sellerId(approvedBy),
+        sellerName: approvedBy == null
+            ? null
+            : SampleReceiptAccess.sellerName(approvedBy),
       );
       final bool printed = await printer(receipt);
       result =
@@ -75,6 +86,11 @@ class SampleReceiptAction {
       'items': receipt?.soldItemList.length ?? 0,
       'total': receipt?.totalPrice ?? 0,
       'cashierId': Pref.getString(PrefKeys.cashierId, ""),
+      // Parol bilan ruxsat bergan xodim (kassirda ruxsat yo'q bo'lganda).
+      'approvedById':
+          approvedBy == null ? "" : SampleReceiptAccess.sellerId(approvedBy),
+      'approvedByName':
+          approvedBy == null ? "" : SampleReceiptAccess.sellerName(approvedBy),
       'client': receipt?.clientName ?? "",
     });
     return result;

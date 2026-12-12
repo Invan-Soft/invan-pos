@@ -1916,11 +1916,14 @@ class OrderingProvider4 extends ChangeNotifier {
 
   /// Obrazets chek: joriy savatdan SOTUVSIZ namuna chek chop etadi.
   /// Savat, chek raqami, smena, server va fiskal o'zgarmaydi
-  /// (qarang: SampleReceiptBuilder).
-  Future<SampleReceiptResult> printSampleReceipt() => _sampleReceipt.run(
+  /// (qarang: SampleReceiptBuilder). [approvedBy] — parol bilan ruxsat
+  /// bergan xodim; chekda "Sotuvchi" shu xodim (qarang: SampleReceiptAccess).
+  Future<SampleReceiptResult> printSampleReceipt({Employee? approvedBy}) =>
+      _sampleReceipt.run(
         sixClient: _currentClient,
         selectedSupplier: _selectedSupplier,
         isTpEdited: isTpEdited,
+        approvedBy: approvedBy,
       );
 
   Future<void> pressPaymentButton(BuildContext context) async {

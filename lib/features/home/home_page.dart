@@ -16,6 +16,7 @@ import 'package:invan2/features/home/components/patch_restart_button.dart';
 import 'package:invan2/features/home/components/sync_button_home.dart';
 import 'package:invan2/features/home/features/home_products/shift_opened/top_buttons/search_buttons.dart';
 import 'package:invan2/features/home/features/home_orders/clients_part/clients_part.dart';
+import 'package:invan2/features/home/features/home_orders/order_buttons/sample_receipt_button.dart';
 import 'package:invan2/features/lock/access_level/bloc/access/access_bloc.dart';
 import 'package:invan2/features/lock/access_level/view/access_level_page.dart';
 import 'package:invan2/widgets/alice_pincode.dart';
@@ -177,6 +178,17 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           ),
                         )
                       : const SizedBox.shrink(),
+                ),
+                // Obrazets chek — sotuvsiz namuna chek (sozlamadan yoqiladi;
+                // ruxsat: mahsulot o'chirish, aks holda parol so'raladi).
+                Consumer<SettingsProvider>(
+                  builder: (context, settings, _) =>
+                      settings.showSampleReceiptButton
+                          ? Padding(
+                              padding: EdgeInsets.only(left: SizeConfig.h * .6),
+                              child: const SampleReceiptButton(),
+                            )
+                          : const SizedBox.shrink(),
                 ),
                   SizedBox(width: SizeConfig.h),
            

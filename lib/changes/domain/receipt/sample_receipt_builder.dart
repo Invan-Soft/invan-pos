@@ -45,11 +45,17 @@ class SampleReceiptBuilder {
   ///
   /// [isTpEdited] — sotuv chekidagi bilan bir xil global holat (provider
   /// uzatadi); chegirma qatorlari sotuv chekidagidek chiqishi uchun.
+  ///
+  /// [sellerId] / [sellerName] — chekdagi "Sotuvchi". Berilmasa joriy kassir
+  /// (prefdan). Ruxsatsiz kassir o'rniga parol kiritgan xodim uzatiladi
+  /// (qarang: SampleReceiptAccess).
   static ReceiptModel4 build({
     required SixClientModel4 sixClient,
     required SupplierModel? selectedSupplier,
     required bool isTpEdited,
     DateTime? now,
+    String? sellerId,
+    String? sellerName,
   }) {
     final DateTime at = now ?? DateTime.now();
     final List<ReceiptModelSoldItem4> source = _activeRows(sixClient);
@@ -68,9 +74,9 @@ class SampleReceiptBuilder {
     final receipt = ReceiptModel4(
       newid: "",
       clientPhone: client?.phoneNumber ?? "",
-      cashierId: Pref.getString(PrefKeys.cashierId, ""),
+      cashierId: sellerId ?? Pref.getString(PrefKeys.cashierId, ""),
       supplierId: selectedSupplier?.id ?? "",
-      cashierName: Pref.getString(PrefKeys.cashierName, ""),
+      cashierName: sellerName ?? Pref.getString(PrefKeys.cashierName, ""),
       date: at.millisecondsSinceEpoch,
       isRefund: false,
       // Raqamsiz: sotuv hisoblagichi (PrefKeys.checkNo) ishlatilmaydi.

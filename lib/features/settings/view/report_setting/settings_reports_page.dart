@@ -47,6 +47,7 @@ class _SettingsReportPageState extends State<SettingsReportPage> {
   late bool switchMarking;
   late bool checkProductByCashsale;
   late bool showInvoiceButton;
+  late bool showSampleReceiptButton;
 
   String casshierId = Pref.getString(PrefKeys.cashierId, "not initialized");
   String casshierName = Pref.getString(PrefKeys.cashierName, "not initialized");
@@ -73,6 +74,8 @@ class _SettingsReportPageState extends State<SettingsReportPage> {
     // Adminkada OFD o'chirilgan bo'lsa cheklov ham o'chiq va qulflangan bo'ladi
     checkProductByCashsale = CashsaleSettingHelper.isEnabled;
     showInvoiceButton = Pref.getBool('showInvoiceButton', false);
+    showSampleReceiptButton =
+        Pref.getBool(SettingsProvider.showSampleReceiptButtonKey, false);
 
     AppLocalizations loc = AppLocalizations.of(context)!;
     SettingsBloc settingsBloc = BlocProvider.of(context);
@@ -237,6 +240,21 @@ class _SettingsReportPageState extends State<SettingsReportPage> {
                 onTap: () {},
                 title: loc.ha == 'Ha' ? "Invoice qidirish tugmasini ko'rsatish" : "Показывать кнопку поиска инвойса",
                 activ: showInvoiceButton,
+              ),
+              SwitchTileOfReportPage(
+                onChanged: (v) {
+                  Provider.of<SettingsProvider>(context, listen: false)
+                      .setShowSampleReceiptButton(v);
+                  setState(() {});
+                },
+                onTap: () {},
+                title: loc.ha == 'Ha'
+                    ? "\"Obrazets chek\" tugmasini ko'rsatish"
+                    : "Показывать кнопку «Образец чека»",
+                subtitle: loc.ha == 'Ha'
+                    ? "Mahsulot o'chirish ruxsati bo'lmagan kassirdan shu ruxsati bor xodimning paroli so'raladi"
+                    : "Кассир без права удаления товара должен ввести пароль сотрудника с этим правом",
+                activ: showSampleReceiptButton,
               ),
               SwitchTileOfReportPage(
                 onChanged: (v) {

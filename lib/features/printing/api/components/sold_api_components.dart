@@ -117,7 +117,11 @@ class SoldApiComponents {
     // Obrazets: fiskal chekka o'xshamasligi uchun STIR chiqmaydi.
     bool ofd = !isSample && Pref.getBool(PrefKeys.withOFD, false);
     final pos = Pref.getString(PrefKeys.posName, "not initialized");
-    final cashierName = Pref.getString(PrefKeys.cashierName, "not initialized");
+    // Obrazets: "Sotuvchi" — chek modelidagi xodim (parol bilan chiqarilsa
+    // parol kiritgan xodim, kassir emas). Sotuv chekida eskicha — prefdan.
+    final cashierName = isSample && receipt4.cashierName.isNotEmpty
+        ? receipt4.cashierName
+        : Pref.getString(PrefKeys.cashierName, "not initialized");
     final stir = Pref.getString(PrefKeys.organizationINN, "not initialized");
     return pw.Column(
       mainAxisSize: pw.MainAxisSize.min,
