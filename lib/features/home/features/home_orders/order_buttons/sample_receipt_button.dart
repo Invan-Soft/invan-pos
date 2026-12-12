@@ -21,6 +21,9 @@ import 'package:provider/provider.dart';
 class SampleReceiptButton extends StatefulWidget {
   const SampleReceiptButton({super.key});
 
+  /// Shu kenglikdan tor oynada tugmada faqat ikonka (yozuv tooltip'da).
+  static const double compactBelowWidth = 1280;
+
   @override
   State<SampleReceiptButton> createState() => _SampleReceiptButtonState();
 }
@@ -88,7 +91,8 @@ class _SampleReceiptButtonState extends State<SampleReceiptButton> {
         msg = uz ? "Savat bo'sh" : "Корзина пуста";
         break;
       case SampleReceiptResult.failed:
-        msg = uz ? "Obrazets chekni chop etishda xato" : "Ошибка печати образца";
+        msg =
+            uz ? "Obrazets chekni chop etishda xato" : "Ошибка печати образца";
         break;
       case SampleReceiptResult.busy:
         msg = null;
@@ -108,9 +112,15 @@ class _SampleReceiptButtonState extends State<SampleReceiptButton> {
     final provider = Provider.of<OrderingProvider4>(context);
     final bool enabled =
         !_printing && SampleReceiptBuilder.canBuild(provider.getCurrentClient);
-    final Color fg = Theme.of(context).canvasColor.withOpacity(enabled ? 1 : .4);
+    final Color fg =
+        Theme.of(context).canvasColor.withOpacity(enabled ? 1 : .4);
+    final String label = uz ? "Obrazets chek" : "Образец чека";
+    // Tor ekranda (masalan 1024×768) yozuv mijoz tablarini siqib qo'ymasin —
+    // faqat ikonka, yozuv tooltip'da.
+    final bool compact = MediaQuery.sizeOf(context).width <
+        SampleReceiptButton.compactBelowWidth;
 
-    return Padding(
+    final Widget button = Padding(
       padding: EdgeInsets.symmetric(vertical: SizeConfig.v * 1.4),
       child: OutlinedButton(
         key: const Key('sample_receipt_button'),
@@ -138,14 +148,17 @@ class _SampleReceiptButtonState extends State<SampleReceiptButton> {
                     size: SizeConfig.v * 3,
                     color: fg,
                   ),
-            SizedBox(width: SizeConfig.h * .4),
-            Text(
-              uz ? "Obrazets chek" : "Образец чека",
-              style: MyThemes.txtStyle(color: fg, fontSize: 2.2),
-            ),
+            if (!compact) ...[
+              SizedBox(width: SizeConfig.h * .4),
+              Text(
+                label,
+                style: MyThemes.txtStyle(color: fg, fontSize: 2.2),
+              ),
+            ],
           ],
         ),
       ),
     );
+    return compact ? Tooltip(message: label, child: button) : button;
   }
 }

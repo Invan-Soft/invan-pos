@@ -729,10 +729,12 @@ void main() {
     });
 
     Future<OrderingProvider4> pump(WidgetTester tester,
-        {String locale = 'uz', bool cashierCanDelete = true}) async {
+        {String locale = 'uz',
+        bool cashierCanDelete = true,
+        Size screen = const Size(1920, 1080)}) async {
       await tester.runAsync(
           () => setEmployees(cashierCanDelete: cashierCanDelete));
-      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.physicalSize = screen;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final p = freshProvider();
@@ -889,6 +891,19 @@ void main() {
       await tester.tapAt(const Offset(5, 1000));
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('tor ekran (1024×768): faqat ikonka, yozuv tooltip\'da, ishlaydi',
+        (tester) async {
+      final printed = capture();
+      final p =
+          await pump(tester, screen: const Size(1024, 768));
+      expect(find.text('Obrazets chek'), findsNothing);
+      expect(find.byTooltip('Obrazets chek'), findsOneWidget);
+      await addToCart(tester, p);
+      await tapButton(tester);
+      expect(printed, hasLength(1));
+      await tester.pump(const Duration(seconds: 4));
     });
 
     testWidgets('printer yo\'q — ogohlantirish (rus tilida)', (tester) async {
