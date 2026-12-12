@@ -803,29 +803,6 @@ class SoldApiComponents {
     );
   }
 
-  /// Obrazets chek oxiri: ogohlantirish matni + yana qora blok (chekning
-  /// pastki qismi yirtib olinsa ham "obrazets"ligi ko'rinib tursin).
-  static pw.Widget buildSampleFooter(
-      pw.TextStyle style, pw.Font boldFont, double mm,
-      {double? fontSize}) {
-    return pw.Column(
-      children: [
-        pw.SizedBox(height: mm * 1),
-        pw.Text(
-          "Bu chek to'lovni tasdiqlamaydi va fiskal chek emas.",
-          textAlign: pw.TextAlign.center,
-          style: style,
-        ),
-        pw.Text(
-          "Faqat ma'lumot uchun.",
-          textAlign: pw.TextAlign.center,
-          style: style,
-        ),
-        buildSampleBanner(boldFont, mm, fontSize: fontSize),
-      ],
-    );
-  }
-
   static pw.Widget buildThanks(pw.TextStyle style) {
     String thanks = Pref.getString(PrefKeys.thanks, "not initialized");
     return pw.Row(

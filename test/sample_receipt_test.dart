@@ -482,12 +482,8 @@ void main() {
       final font = pw.Font.helvetica();
       final banner = SoldApiComponents.buildSampleBanner(font, PdfPageFormat.mm)
           as pw.Container;
-      expect((banner.decoration as pw.BoxDecoration?)?.color, PdfColors.black);
+      expect(banner.decoration?.color, PdfColors.black);
       expect(pdfTexts(banner), ['OBRAZETS', 'SOTUV CHEKI EMAS']);
-      final footer =
-          pdfTexts(SoldApiComponents.buildSampleFooter(style, font, 2.83));
-      expect(footer.first, contains('fiskal chek emas'));
-      expect(footer, contains('OBRAZETS'));
     });
 
     for (final paper in [57, 80]) {

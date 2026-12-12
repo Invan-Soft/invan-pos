@@ -137,10 +137,10 @@ class PrintSoldApi {
                       )
                     : pw.SizedBox(),
                 // SoldApiComponents.buildPosVersionn(myStyle),
+                // Obrazetsda pastda hech narsa yo'q — tepadagi qora blok yetarli
+                // ("Xaridingiz uchun rahmat" ham — sotuv emas).
                 isSample
-                    ? SoldApiComponents.buildSampleFooter(
-                        myStyle, myBoldFont, mm,
-                        fontSize: mm * 5)
+                    ? pw.SizedBox()
                     : SoldApiComponents.buildThanks(myBoldStyle),
                 // incomInfo?.qrCodeUrl != null
                 //     ? SoldApiComponents.buildThanks(myBoldStyle)
@@ -350,8 +350,7 @@ class PrintSoldApi {
                         //     ? SoldApiComponents.buildThanks(myBoldStyle)
                         //     : pw.SizedBox(),
                         isSample
-                            ? SoldApiComponents.buildSampleFooter(
-                                myStyle, myBoldFont, mm)
+                            ? pw.SizedBox()
                             : SoldApiComponents.buildThanks(myBoldStyle),
                         !isSample && receiptsCreateGroup.hasDept
                             ? SoldApiComponents.buildDebtSignature(myStyle)
