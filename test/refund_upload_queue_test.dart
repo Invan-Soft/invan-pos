@@ -15,6 +15,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:invan2/changes/services/api/result_http_model.dart';
 import 'package:invan2/changes/services/health/backend_health.dart';
+import 'package:invan2/changes/services/receipt/refund_server_lookup.dart';
 import 'package:invan2/changes/services/receipt/refund_upload_queue.dart';
 import 'package:invan2/features/hive_repository/tiin/singletons/api/receipt_4/model/receipt_model_4.dart';
 
@@ -73,6 +74,8 @@ void main() {
     persisted = [];
     sent = 0;
     RefundUploadQueue.persist = persisted.add;
+    // Haqiqiy server qidiruviga chiqmasin: standart — "serverda yo'q".
+    RefundUploadQueue.findOnServer = (_) async => RefundLookupResult.notFound;
   });
 
   tearDown(() {
