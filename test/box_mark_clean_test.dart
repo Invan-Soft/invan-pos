@@ -10,7 +10,8 @@
 //   A. `forBox` — skanerlarning uch xil GS shakli, qavsli kod, serial ichidagi
 //      "93", kriptosiz kod, prefikslar.
 //   B. Skaner → savat: blok qatoridagi `mark` toza; bir blok boshqa GS shakli
-//      bilan qayta skanerlansa takror ushlanadi.
+//      bilan qayta skanerlansa takror ushlanadi. Qavsli (HRI) skaner ham blokni
+//      topadi (33-task, 2026-12-24).
 //   C. Chek: fiskal `Label` va server `box_marking_names` toza; dona KM
 //      o'zgarmagan.
 //   D. Vozvrat: yangi (toza) va eski (kriptoli) cheklardagi blok KM topiladi.
@@ -60,6 +61,11 @@ String text029(String clean, [String crypto = 'zdxZ']) =>
 /// Skaner haqiqiy GS (0x1D) yuboradi.
 String realGs(String clean, [String crypto = 'Ab9z']) =>
     '$clean${gs}93$crypto';
+
+/// Skaner AI qavslarini qo'shadi (HRI): `(01)GTIN(21)serial(93)kripto`
+/// (33-task, 2026-12-24). [clean] — `01`+GTIN14+`21`+serial.
+String paren(String clean, [String crypto = 'Q5kV']) =>
+    '(01)${clean.substring(2, 16)}(21)${clean.substring(18)}(93)$crypto';
 
 const kShop = 'shop-1';
 const kPid = 'blok-sok-id';
@@ -218,6 +224,34 @@ void main() {
       );
     });
 
+    test(
+        'qavsli shakl, do\'kondagi haqiqiy kodlar (33-task) — serialdagi '
+        '`(`, `)`, `-`, `"` saqlanadi', () {
+      const real = {
+        '(01)14780016371310(21)7z0J,AGo;Jgg;(93)4wa/':
+            '0114780016371310217z0J,AGo;Jgg;',
+        '(01)14780016370894(21)7kFi&qOguOj(p(93)DJfy':
+            '0114780016370894217kFi&qOguOj(p',
+        '(01)14780016371310(21)7tLY!-lk7O+)X(93)Q5kV':
+            '0114780016371310217tLY!-lk7O+)X',
+        '(01)14780016370887(21)7lr=z6fycj\'f;(93)7Slk':
+            '0114780016370887217lr=z6fycj\'f;',
+        '(01)14780016370894(21)7oqC%ldh"T-VH(93)8UgK':
+            '0114780016370894217oqC%ldh"T-VH',
+      };
+      for (final c in real.entries) {
+        expect(MarkCleaner.forBox(c.key), c.value, reason: c.key);
+        expect(c.value.length, 31, reason: c.key);
+      }
+      // Boshqa skanerdagi o'sha blok (GS yo'q) — aynan bir xil kod.
+      expect(MarkCleaner.forBox('0114780016370894217oqC%ldh"T-VH938UgK'),
+          '0114780016370894217oqC%ldh"T-VH');
+    });
+
+    test('paren() yordamchisi qavsli shaklni to\'g\'ri quradi', () {
+      expect(paren(kClean1, 'Dm1s'), '(01)$kBoxGtin(21)$kSerial1(93)Dm1s');
+    });
+
     test('skaner prefikslari (`-` FNC1, AIM `]d2`) olib tashlanadi', () {
       expect(MarkCleaner.forBox(']d2${glued(kClean1)}'), kClean1);
       expect(MarkCleaner.forBox('-$kClean1-93Dm1s'), kClean1);
@@ -305,6 +339,57 @@ void main() {
         expect(rows.single.boxValue, 18);
       });
     }
+
+    // 33-task (2026-12-24): AI qavslarini qo'shadigan skaner — blok
+    // "topilmadi" bo'lardi (`findBoxProduct` faqat `01` bilan boshlangan
+    // kodni tekshirardi).
+    testWidgets('qavsli (HRI) skaner: blok topiladi, mark toza (31 belgi)',
+        (tester) async {
+      await appContext(tester);
+      final p = freshProvider();
+      await scan(tester, p, paren(kClean1));
+
+      final rows = boxRows(p);
+      expect(rows, hasLength(1));
+      expect(rows.single.productId, kPid);
+      expect(rows.single.mark, kClean1);
+      expect(rows.single.mark!.length, 31);
+      expect(rows.single.boxValue, 18);
+      expect(rows.single.boxQuantity, 1);
+      // Dona qatori qo'shilmagan — blok dona mahsulot sifatida ketmadi.
+      expect(
+          p.getCurrentClient.orderedProducts
+              .where((e) => !(e.isDeleted ?? false)),
+          hasLength(1));
+    });
+
+    testWidgets(
+        'bir blok avval qavsli, keyin qavssiz skanerlansa — takror '
+        '(ikki skaner bitta kodga tushadi)', (tester) async {
+      await appContext(tester);
+      final p = freshProvider();
+      await scan(tester, p, paren(kClean1));
+      await scan(tester, p, glued(kClean1));
+      await scan(tester, p, realGs(kClean1));
+      await scan(tester, p, paren(kClean1, 'Zz99'));
+
+      expect(boxRows(p), hasLength(1));
+      expect(boxRows(p).single.mark, kClean1);
+      expect(boxRows(p).single.boxQuantity, 1);
+    });
+
+    testWidgets('qavsli ikki xil blok → ikki qator, boxQuantity 2',
+        (tester) async {
+      await appContext(tester);
+      final p = freshProvider();
+      await scan(tester, p, paren(kClean1));
+      await scan(tester, p, paren(kClean2, 'RF0a'));
+
+      final rows = boxRows(p);
+      expect(rows, hasLength(2));
+      expect(rows.map((e) => e.mark).toSet(), {kClean1, kClean2});
+      expect(rows.every((e) => e.boxQuantity == 2), isTrue);
+    });
 
     testWidgets(
         'bir blok boshqa GS shakli bilan qayta skanerlansa — takror, '

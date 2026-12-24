@@ -157,6 +157,116 @@ void main() {
     });
   });
 
+  // ---- 2026-12-24 (33-task): qavsli (HRI) skaner blok KM ni topmasdi ----
+  //
+  // Do'kondagi holat: bitta blok KM bir skanerda `0114780016370894217oqC…`
+  // bo'lib keladi va blok topiladi; AI qavslarini qo'shadigan skanerda
+  // `(01)14780016370894(21)7oqC…(93)8UgK` — blok "topilmadi". Sabab:
+  // `findBoxProduct` faqat `01` bilan boshlangan kodni tekshirardi, odatiy
+  // qidiruv esa (01) ni tanisa ham faqat DONA shtrix-kodlariga qaraydi.
+  group('findBoxProduct — qavsli (HRI) shakl "(01)" + GTIN14 (33-task)', () {
+    // Skrinshotdagi haqiqiy kodlar (Telegram, 11:48) — 3 xil blok GTIN.
+    const realCodes = {
+      '(01)14780016371310(21)7z0J,AGo;Jgg;(93)4wa/': '4780016371310',
+      '(01)14780016370894(21)7kFi&qOguOj(p(93)DJfy': '4780016370894',
+      '(01)14780016371310(21)7b+9U6R!EFDFC(93)RF0a': '4780016371310',
+      '(01)14780016371310(21)7tLY!-lk7O+)X(93)Q5kV': '4780016371310',
+      '(01)14780016370887(21)7lr=z6fycj\'f;(93)7Slk': '4780016370887',
+      '(01)14780016370894(21)7oqC%ldh"T-VH(93)8UgK': '4780016370894',
+    };
+
+    List<ItemModel> catalog() => [
+          product(
+              id: 'blok-1310',
+              barcodes: ['4780016371303'],
+              boxBarcode: '4780016371310'),
+          product(
+              id: 'blok-0894',
+              barcodes: ['4780016370870'],
+              boxBarcode: '4780016370894'),
+          product(
+              id: 'blok-0887',
+              barcodes: ['4780016370863'],
+              boxBarcode: '4780016370887'),
+        ];
+
+    for (final c in realCodes.entries) {
+      test('${c.key} → blok topiladi', () {
+        seed(catalog());
+        final found = ScannedProductLookup.findBoxProduct(c.key);
+        expect(found?.boxBarcode, c.value);
+      });
+    }
+
+    test('qavsli va qavssiz shakl — bitta mahsulot', () {
+      seed(catalog());
+      final paren = ScannedProductLookup.findBoxProduct(
+          '(01)14780016370894(21)7oqC%ldh"T-VH(93)8UgK');
+      final plain = ScannedProductLookup.findBoxProduct(
+          '0114780016370894217oqC%ldh"T-VH${kGs}938UgK');
+      final glued = ScannedProductLookup.findBoxProduct(
+          '0114780016370894217oqC%ldh"T-VH938UgK');
+      expect(paren?.id, 'blok-0894');
+      expect(plain?.id, 'blok-0894');
+      expect(glued?.id, 'blok-0894');
+    });
+
+    test('katalogda blok kodi to\'liq GTIN14 bo\'lsa ham topiladi', () {
+      seed([product(id: 'blok', boxBarcode: '14780016370894')]);
+      expect(
+          ScannedProductLookup.findBoxProduct(
+                  '(01)14780016370894(21)7oqC%ldh"T-VH(93)8UgK')
+              ?.id,
+          'blok');
+    });
+
+    test('UPC-12 ko\'rinishidagi blok kodi — GS1 tengligi', () {
+      seed([product(id: 'blok', boxBarcode: '049000033939')]);
+      expect(
+          ScannedProductLookup.findBoxProduct(
+                  '(01)00049000033939(21)7MG7fVVkzf5Y?(93)abcd')
+              ?.id,
+          'blok');
+    });
+
+    test('GTIN dan keyin hech narsa yo\'q — null (qavssiz qoidadek)', () {
+      seed([product(id: 'blok', boxBarcode: '4780016370894')]);
+      expect(ScannedProductLookup.findBoxProduct('(01)14780016370894'), isNull);
+      expect(ScannedProductLookup.findBoxProduct('0114780016370894'), isNull);
+    });
+
+    test('qavs ichida 01 dan boshqa AI yoki GTIN 14 raqam emas — null', () {
+      seed([product(id: 'blok', boxBarcode: '4780016370894')]);
+      expect(
+          ScannedProductLookup.findBoxProduct('(02)14780016370894(21)ABC'),
+          isNull);
+      expect(ScannedProductLookup.findBoxProduct('(01)4780016370894(21)ABC'),
+          isNull,
+          reason: '13 raqam — GTIN14 emas, blok KM emas');
+      expect(ScannedProductLookup.findBoxProduct('(01)1478001637089X(21)ABC'),
+          isNull);
+    });
+
+    test('(01) kod o\'rtasida bo\'lsa — null (faqat boshida)', () {
+      seed([product(id: 'blok', boxBarcode: '4780016370894')]);
+      expect(
+          ScannedProductLookup.findBoxProduct('X(01)14780016370894(21)ABC'),
+          isNull);
+    });
+
+    test('qavsli DONA KM — blok kodi yo\'q mahsulot blok sifatida topilmaydi',
+        () {
+      seed([product(id: 'p', barcodes: ['4780016370870'])]);
+      expect(
+          ScannedProductLookup.findBoxProduct(
+              '(01)04780016370870(21)5AbCdEfGhIjK(93)Ab9z'),
+          isNull);
+      // ...va odatiy qidiruvda topiladi (avvalgidek).
+      expect(
+          lookup('(01)04780016370870(21)5AbCdEfGhIjK(93)Ab9z').item?.id, 'p');
+    });
+  });
+
   group('find — GS1 qavsli format "(01)"', () {
     test('(01) ichidan GTIN ajratiladi va boshidagi nol tashlanadi', () {
       seed([product(id: 'suv', barcodes: ['4780000000001'])]);

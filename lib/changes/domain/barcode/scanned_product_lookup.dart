@@ -2,7 +2,7 @@
 //
 // `BarcodeClassifier` kodning TURINI aniqlaydi; bu modul esa aniqlangan
 // "mahsulot" kodidan MAHSULOTNI topadi. Uch xil qidiruv bor:
-//   1. blok (yaqin qadoq) shtrix-kodi — GS1 "01" + GTIN14
+//   1. blok (yaqin qadoq) shtrix-kodi — GS1 "01" + GTIN14 (yoki qavsli "(01)")
 //   2. odatiy qidiruv — GS1 dan GTIN ajratish, keyin AYNAN teng moslik
 //   3. narxi 0 bo'lgan mahsulot — sinab ko'rilgan variantlar bo'yicha
 //
@@ -37,14 +37,28 @@ class ScannedProductMatch {
 class ScannedProductLookup {
   const ScannedProductLookup._();
 
+  /// `01` + GTIN14 yoki qavsli (HRI) `(01)` + GTIN14 — kod boshida.
+  static final _boxGtin = RegExp(r'^(?:01|\(01\))(\d{14})');
+
   /// Blok shtrix-kodi (GS1 "01" + GTIN14) bo'yicha mahsulot.
   /// Uch variant ketma-ket sinaladi: EAN13, boshidagi nolsiz GTIN14, GTIN14.
   /// Hech biri aynan teng bo'lmasa — GS1 tengligi (masalan blok kodi UPC-12
   /// `049000033939` ko'rinishida saqlangan bo'lsa uchala variantga tushmaydi).
+  ///
+  /// Qavsli shakl (2026-12-24, 33-task): ba'zi skanerlar KM ni AI qavslari
+  /// bilan uzatadi — `(01)14780016370894(21)7oqC…(93)8UgK`. Ilgari bu yerda
+  /// faqat `01` bilan boshlangan kod tekshirilardi, qavsli blok KM esa
+  /// odatiy qidiruvga tushib (u faqat DONA shtrix-kodlariga qaraydi)
+  /// "topilmadi" bo'lardi. Savatga yoziladigan KM ikkala shaklda bir xil —
+  /// uni `MarkCleaner.forBox` tozalaydi.
+  ///
+  /// GTIN dan keyin hech narsa bo'lmasa (yalang'och `01`+GTIN14 / `(01)`+GTIN14)
+  /// — bu blok KM emas, `null` (ilgarigi `length > 16` sharti).
   static ItemModel? findBoxProduct(String barcode) {
-    if (!(barcode.startsWith('01') && barcode.length > 16)) return null;
-    final boxGtinMatch = RegExp(r'^01(\d{14})').firstMatch(barcode);
-    if (boxGtinMatch == null) return null;
+    final boxGtinMatch = _boxGtin.firstMatch(barcode);
+    if (boxGtinMatch == null || boxGtinMatch.end >= barcode.length) {
+      return null;
+    }
 
     final gtin14 = boxGtinMatch.group(1)!;
     final ean13 = gtin14.substring(1);
