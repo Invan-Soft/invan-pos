@@ -34,6 +34,7 @@ import 'package:invan2/changes/models/log/log_model.dart';
 import 'package:invan2/changes/models/shift/shift_hive_model.dart';
 import 'package:invan2/changes/services/api/api_provider.dart';
 import 'package:invan2/changes/services/health/backend_health.dart';
+import 'package:invan2/changes/services/shift/shift_diagnostics.dart';
 import 'package:invan2/changes/services/shift/shift_sync_queue.dart';
 import 'package:invan2/features/get_employees/model/employees_find_response.dart';
 import 'package:invan2/features/hive_repository/tiin/singletons/api/shift_4/singleton/shift_singleton_4.dart';
@@ -83,6 +84,10 @@ class _FakeBackend {
   /// server 500 "sql: no rows in result set" qaytaradi (jonli dev sinovi).
   final Set<String> unknownUsers = {};
 
+  /// `shift_statuses` da KO'RINMAYDIGAN kassalar: haqiqiy backend ro'yxatni
+  /// 20 ta kassa bilan cheklaydi, qolganlari serverda bor, lekin ro'yxatda yo'q.
+  final Set<String> unlisted = {};
+
   /// cashbox_id → serverda ochiqmi.
   final Map<String, bool> open = {};
 
@@ -105,6 +110,7 @@ class _FakeBackend {
     failNextMutationWith = null;
     refuseOpens = false;
     unknownUsers.clear();
+    unlisted.clear();
     open
       ..clear()
       ..['kassa-1'] = false;
@@ -133,6 +139,7 @@ class _FakeBackend {
     final String path = req.uri.path;
     if (path.endsWith('shift_statuses')) {
       final List<Map<String, dynamic>> list = open.entries
+          .where((e) => !unlisted.contains(e.key))
           .map((e) => <String, dynamic>{
                 'cashbox_id': e.key,
                 'cashbox_name': 'Kassa ${e.key}',
@@ -530,6 +537,53 @@ void main() {
       backend.open['kassa-1'] = true; // masalan, web orqali ochilgan
       expect(await cashierOpens(), isNull);
       expect(ShiftSyncQueue.hasPending, isFalse);
+    });
+
+    group('kassa shift_statuses ro\'yxatida yo\'q (backend 20 ta bilan '
+        'cheklaydi)', () {
+      setUp(() => backend.unlisted.add('kassa-1'));
+
+      test('yopilgan smena qayta ochiladi', () async {
+        expect(await cashierOpens(), isTrue);
+        await cashierCloses();
+        expect(await cashierOpens(), isTrue);
+        expect(posOpen(), isTrue);
+        expectConsistent();
+      });
+
+      for (final int status in [400, 404, 500]) {
+        test('server ochishni $status bilan rad etdi — bloklanadi, sabab '
+            'ko\'rsatiladi, navbat tiqilmaydi', () async {
+          backend.failNextMutationWith = status;
+          expect(await cashierOpens(), isNull);
+          expect(ShiftDiagnostics.lastOpenIssue,
+              ShiftIssue.cashboxNotFoundOnServer);
+          expect(ShiftDiagnostics.lastOpenDetail, contains('$status'));
+          expect(ShiftSyncQueue.hasPending, isFalse);
+          // Bir lahzalik xato bo'lsa — qayta bosish yetadi.
+          expect(await cashierOpens(), isTrue);
+          expectConsistent();
+        });
+      }
+
+      test('502 (server qayta ishga tushyapti) — lokal ochiladi, keyin yetadi',
+          () async {
+        backend.failNextMutationWith = 502;
+        expect(await cashierOpens(), isTrue);
+        expect(ShiftSyncQueue.hasPending, isTrue);
+        await deliverAll();
+        expectConsistent();
+      });
+
+      test('ochish javobi yo\'qoldi — lokal ochiladi, takrorga server 200 '
+          'qaytaradi, navbat bo\'shaydi', () async {
+        backend
+          ..rejectStatus = 200
+          ..loseNextResponse = true;
+        expect(await cashierOpens(), isTrue);
+        await deliverAll();
+        expectConsistent();
+      });
     });
 
     for (final int status in [409, 422, 500]) {
