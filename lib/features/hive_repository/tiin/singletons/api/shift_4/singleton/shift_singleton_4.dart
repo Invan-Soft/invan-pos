@@ -213,17 +213,17 @@ class ShiftSingleton4 {
           }
         }
 
-        if (myCashBox == null) {
-          ShiftDiagnostics.lastOpenIssue = ShiftIssue.cashboxNotFoundOnServer;
-          ShiftDiagnostics.lastOpenDetail =
-              'activatedPosId = $posId\nServer ro\'yxatida ${cashBoxes.length} '
-              'ta kassa bor, lekin bu ID yo\'q.';
-          isReturn = null;
-          return;
-        }
+        // Ro'yxatda yo'qligi "kassa o'chirilgan" degani EMAS: backend
+        // `shift_statuses` da ko'pi bilan 20 ta kassa qaytaradi (`limit`/`page`
+        // ta'sir qilmaydi), kassasi ko'p kompaniyada qolganlari ko'rinmaydi.
+        // Bunday kassaning holati NOMA'LUM — ochishni serverning o'zi hal
+        // qiladi. Ilgari shu yerda bloklanardi: kassir smenani yopgach (yopish
+        // bu ro'yxatga qaramaydi) qayta ocholmay qolardi.
+        final bool isUnlisted = myCashBox == null;
 
         // 4) Kassa serverda to'liq yopiqmi?
-        final bool isFullyClosed = ShiftApi4.isCashboxFullyClosed(myCashBox);
+        final bool isFullyClosed =
+            isUnlisted || ShiftApi4.isCashboxFullyClosed(myCashBox);
 
         if (!isFullyClosed) {
           ShiftDiagnostics.lastOpenIssue = myCashBox['opened_by_web'] == true
@@ -268,6 +268,18 @@ class ShiftSingleton4 {
               i,
               sh,
             );
+          } else if (isUnlisted && _isAnsweredRejection(value.statusCode)) {
+            // Ro'yxatda yo'q kassani server aniq rad etdi — kassa haqiqatan
+            // o'chirilgan bo'lishi mumkin. Navbatga qo'yilmaydi: navbat uning
+            // holatini bila olmaydi va voqea abadiy tiqilib qolardi.
+            ShiftDiagnostics.lastOpenIssue = ShiftIssue.cashboxNotFoundOnServer;
+            ShiftDiagnostics.lastOpenDetail =
+                'activatedPosId = $posId\nServer ro\'yxatida '
+                '${cashBoxes.length} ta kassa bor, bu ID yo\'q.\n'
+                'POST api/v1/shift_pos (open) → status ${value.statusCode}, '
+                'javob: ${value.result}';
+            isReturn = null;
+            return;
           } else {
             await box.put(i, sh);
             // Server ochilishni tasdiqlamadi — navbatga qo'yamiz: server
@@ -301,6 +313,11 @@ class ShiftSingleton4 {
     }
     return isReturn;
   }
+
+  /// Server so'rovni ko'rib chiqib rad etdimi. Javob kelmagan (<= 0) va
+  /// oraliq proksi "server yo'q" degan (502/503/504) holatlar rad etish emas.
+  static bool _isAnsweredRejection(int status) =>
+      status > 0 && status != 502 && status != 503 && status != 504;
 
 ////////////////////////////////////////////////////////////////////////////////
   static Future<ShiftModelHive> closeShift(BuildContext context) async {
